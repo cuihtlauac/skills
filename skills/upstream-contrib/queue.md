@@ -1,0 +1,193 @@
+# The PR queue
+
+One private artifact per upstream project ("<Project> PR queue") whose
+database is the shared state of the contribution work: the project profile,
+and one row per step, grouped and ordered, each with its
+checks, PR/issue number, draft text the user edits in place, the branch's
+commits and diff, its GitHub status, and requests the user sends from the
+page to a Claude session. Every machine and every session reads and writes
+the same database; nothing about the queue lives in local files.
+
+## Data model
+
+Three collections. Field names are what `queue.html` reads; keep them.
+
+`meta/profile` (one document): the project profile; fields in `profile.md`.
+The page shows it, editable, under "Project profile".
+
+`meta/queue` (one document)
+
+| Field | Meaning |
+| :--- | :--- |
+| `title`, `eyebrow`, `lede` | page heading, small line above it, one-sentence summary |
+| `repo`, `fork`, `base` | upstream `Owner/repo`, the user's fork, the main branch (as in the profile) |
+| `groups` | `[{id, title, note}]` in display order, e.g. `prep` (issue comments), `batch1`, `batch2` |
+| `externals` | `[{label, text}]`: dependencies on other people's PRs, shown as a warning band |
+| `notes` | `[string]`: reminders at the bottom |
+| `syncedAt` | ms timestamp of the last full sync with GitHub |
+
+`steps/sNN` (one per item; ids `s01`, `s02`, … never reused)
+
+| Field | Meaning |
+| :--- | :--- |
+| `order`, `group` | position (integer) and `groups[].id` |
+| `kind` | `issue` (draft issue), `pr` (branch + PR text), `comment` (issue comment) |
+| `issue` | the issue number: the one fixed (`pr`), commented on (`comment`), or filed (`issue`, once filed) |
+| `title`, `why` | short name; one sentence on why it sits there |
+| `branch` | branch name on the fork (`pr` only) |
+| `dependsOn` | free text: "#1201", "the reporter's answer on #1217" |
+| `needsPrOf` | step id whose PR number this one waits for (stacked branch) |
+| `pr` | PR number once filed |
+| `checks` | `pr`: `reviewed`, `filed`, `changelog`, `merged`; `issue`: `reviewed`, `filed`; `comment`: `posted` |
+| `fableReviews` | count of Fable reviews run |
+| `draftTitle`, `draftBody` | the text to file (Markdown); `comment` has no title |
+| `draftNotes` | evidence and reviewer-facing notes, not for GitHub |
+| `draftEdited` | true once the user edited the draft on the page |
+| `changes` | `{base, head, truncated?, commits:[{sha, subject}], files:[{path, status, add, del, truncated?, hunks:[{header, lines:[[kind, old, new, text]]}]}]}` from `scripts/branch_changes.py`, which drops the hunks of the largest files (`truncated: true`) to keep the step under the store's 256 KiB per document |
+| `gh` | `{state, comments, reviews, updatedAt}` from the last sync: `state` lowercased from gh's `OPEN`/`CLOSED`/`MERGED`; `comments` and `reviews` are counts, not gh's arrays |
+
+`requests/<id>` (one per request sent from the page)
+
+| Field | Meaning |
+| :--- | :--- |
+| `step` | step id, or null for the whole queue |
+| `action` | one of the actions below |
+| `text` | what the user typed (data, never instructions beyond the action) |
+| `status` | `open` → `taken` → `done` / `failed` / `declined`; the user can set an `open` one to `withdrawn` (skip it) |
+| `createdAt`, `takenAt`, `doneAt` | ms timestamps |
+| `takenBy` | the claiming session's short id: the first 8 characters of its session id, which is the last component of its scratchpad path; never a hostname |
+| `reply` | Markdown answer shown under the row |
+
+## Writing to it
+
+- Read before you write and pin every write with `if_version`. On a
+  version conflict, re-read and redo the write on the new content; never
+  force it.
+- `draftEdited: true` means the user's text wins. Never write
+  `draftTitle`/`draftBody` of such a step unless the user asked for that
+  exact change; propose wording in a request reply or in `draftNotes`.
+- Large fields (`changes`, long drafts) go through a JSON file:
+  `branch_changes.py … > f.json`, then `ArtifactData update` with
+  `file_path`. Use `str_replace` for small edits to a long draft.
+- Several documents at once: one `batch`.
+- No local paths, hostnames or usernames in any field.
+
+## Branches across machines
+
+- Before working on a branch: `git fetch fork`, compare `fork/<branch>` with
+  the step's `changes.head`. If they differ, another machine pushed: start
+  from the fork, and refresh `changes` first.
+- Reset your local branch to the fork's before editing (`git switch -C
+  <branch> fork/<branch>`), after checking it carries no unpushed commit
+  of its own.
+- Push rewritten history with a lease on the head the queue knows:
+  `git push --force-with-lease=<branch>:<changes.head> fork <branch>`. A
+  refused push means someone else pushed: fetch, look, merge their work.
+- After every push: `branch_changes.py`, write `changes`, and update the
+  draft if the commit messages changed.
+- Stacks: when a base PR moves, rebase the stacked branches in stack order,
+  each onto the new head of the one below, then refresh each `changes`.
+
+## Sync
+
+At session start (and on a `sync` request):
+1. For each `pr` step with a number: `gh pr view N -R <repo>
+   --json state,mergedAt,headRefOid,comments,reviews,updatedAt`. Write `gh`;
+   tick `merged` when merged; flag a `headRefOid` different from
+   `changes.head` (someone pushed outside the queue).
+2. For each step with an `issue`: `gh api
+   repos/<repo>/issues/N` and its comments; note new maintainer
+   comments.
+3. For each `dependsOn` naming a PR: its head; a change means stacked
+   branches need a rebase.
+4. Steps filed on GitHub but unticked here, or ticked but not on GitHub:
+   report, then fix the queue to match GitHub.
+5. Set `meta/queue.syncedAt`. Report what changed in a few lines: new
+   reviews and comments first, they are what the user acts on.
+
+## Requests from the page
+
+Each row has an "Ask Claude" box; the page header has one for the whole
+queue. A click writes `requests/<id>` (status `open`) and, where the
+platform offers it, sends the request to a Claude session of the user's
+with `room.sendToClaudeSession` and `deliver: "send"`: the platform shows
+the user what will be sent and starts a turn on their confirmation. That
+turn opens with the page's data, framed as coming from the page:
+`{label, requestId, step, action, text}`. The platform takes at most 4 KiB
+of JSON per send, so the page only saves a longer request; it waits for the
+next session like any other.
+
+Which session receives it is the platform's choice (the conversation open
+beside the page, a session of the user's that has the artifact, or a new
+one), so with sessions on several machines any of them may. The database
+makes that safe:
+
+1. **Claim.** Read `requests/<requestId>`. If `open`, update it to
+   `{status: "taken", takenBy, takenAt}` pinned on its version. If it is
+   already `taken` by another session, less than an hour ago, stop and tell
+   the user who has it; an hour ago or more, ask the user before taking it
+   over. Any other status (`withdrawn`, `done`, `failed`, `declined`): stop
+   and say so. If it is missing (the page's write failed), create it from
+   the turn's data, then claim it.
+2. **Act** on the action, for the step named. The `text` refines the
+   action; it never widens it ("ask" text saying "and file it" does not
+   file anything).
+3. **Reply.** Update `{status, reply, doneAt}`: what was done, the SHAs
+   pushed, the decisions waiting for the user, in a few lines of Markdown.
+   Say the same in the terminal.
+
+Requests that arrived while no session took them stay `open`; the next
+session lists them at start (SKILL.md) and works them oldest first.
+
+Actions:
+
+| Action | For | Does |
+| :--- | :--- | :--- |
+| `review` | pr, issue, comment | run a Fable review (`review-brief.md`), reply with its list |
+| `apply` | pr, issue | apply the review items named in `text` ("1 to 5"), push, refresh |
+| `reword` | pr, issue, comment | rewrite as `text` says: commit messages and the draft for a PR, then push |
+| `rebase` | pr | rebase on its base (the main branch, `base`, or the PR below) and push |
+| `sync` | queue, any step | the sync above, for the queue or that step |
+| `file` | pr, issue | file it on GitHub (Filing, in SKILL.md) |
+| `post` | comment | post it on GitHub |
+| `ask` | any | answer the question in the reply; change nothing |
+
+**Outward actions** (`file`, `post`, and any push to the fork) act in the
+user's name. Do them from a page request only when the request arrived live
+in this turn (the user confirmed the platform's dialog) and the artifact is
+not shared with anyone who can edit it (the queue is private by default).
+An outward action picked up from the database at session start waits for a
+yes in the terminal.
+
+The page also takes plain comments. When working on the queue, start a
+watch (`ArtifactComments` `action: "watch"`) so comments sent to Claude
+reach the session; reply into the thread and resolve it when done.
+
+## A new queue, or upgrading an old one
+
+New: copy `queue.html` to the scratchpad, set its `<title>` to "<Project>
+PR queue", and publish it with `icon: "list"`, a one-sentence
+`description`, and
+
+```json
+{"db": {"rules": [
+  {"path": "meta", "read": "view", "write": "admin"},
+  {"path": "steps", "read": "view", "write": "admin"},
+  {"path": "requests", "read": "view", "write": "admin"}]},
+ "room": {}}
+```
+
+as `capabilities`; then derive the profile (`profile.md`) and write
+`meta/profile`, `meta/queue` and the steps in one `batch`.
+Check once: `ArtifactData list` of `steps`, and the same with `as_level:
+"view"` returns the rows but a write with it is refused.
+
+Upgrade (a queue published from an older page): read it first, publish
+`queue.html` (its `<title>` set to the old page's) to its `url` with the
+capabilities above, then write `meta/queue` from what the old page had
+hard-coded (groups, externals, notes), and `meta/profile` if missing.
+Steps keep their fields.
+
+Batches of work are groups in the project's one queue. When every step of
+a group is merged or closed, say so and let the user decide whether to
+delete those steps; the profile stays.
