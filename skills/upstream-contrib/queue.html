@@ -1,4 +1,4 @@
-<title>PR queue</title>
+<title>Contrib queue</title>
 <meta name="claude:search" content="A filing queue for contributions to an upstream project: its contributing rules, style and maintainers profile, then draft issues, fix branches and issue comments, grouped and ordered. Each row shows the issue, branch, checks for review, filing, changelog and merge, an editable draft with a rendered preview, the commits and diff, its GitHub status, and a box to send a request to Claude and read the answer.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -225,7 +225,7 @@ table.diff tr.ctx td.code::before { content: " "; }
 <main class="wrap">
   <header>
     <p class="eyebrow" id="eyebrow"></p>
-    <h1 id="heading">PR queue</h1>
+    <h1 id="heading">Contrib queue</h1>
     <p class="lede" id="lede"></p>
     <div class="summary" id="summary" aria-live="polite"></div>
     <div class="meter" aria-hidden="true"><i id="meter"></i></div>
@@ -368,7 +368,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     m = queueMeta = m || {};
     applyCfg();
     document.getElementById("eyebrow").textContent = str(m.eyebrow) || (hasRepo() ? cfg.repo + (REPO_RE.test(cfg.fork) ? " \u00b7 branches on " + cfg.fork : "") : "");
-    document.getElementById("heading").textContent = str(m.title) || (str(profile.project) ? profile.project + " PR queue" : "PR queue");
+    document.getElementById("heading").textContent = str(m.title) || (str(profile.project) ? profile.project + " contrib queue" : "Contrib queue");
     document.getElementById("lede").textContent = str(m.lede);
     var ext = document.getElementById("externals"); ext.textContent = "";
     (Array.isArray(m.externals) ? m.externals : []).forEach(function (x) {

@@ -1,6 +1,6 @@
-# The PR queue
+# The contrib queue
 
-One private artifact per upstream project ("<Project> PR queue") whose
+One private artifact per upstream project ("<Project> contrib queue") whose
 database is the shared state of the contribution work: the project profile,
 and one row per step, grouped and ordered, each with its
 checks, PR/issue number, draft text the user edits in place, the branch's
@@ -166,7 +166,7 @@ reach the session; reply into the thread and resolve it when done.
 ## A new queue, or upgrading an old one
 
 New: copy `queue.html` to the scratchpad, set its `<title>` to "<Project>
-PR queue", and publish it with `icon: "list"`, a one-sentence
+contrib queue", and publish it with `icon: "list"`, a one-sentence
 `description`, and
 
 ```json
@@ -182,11 +182,13 @@ as `capabilities`; then derive the profile (`profile.md`) and write
 Check once: `ArtifactData list` of `steps`, and the same with `as_level:
 "view"` returns the rows but a write with it is refused.
 
-Upgrade (a queue published from an older page): read it first, publish
-`queue.html` (its `<title>` set to the old page's) to its `url` with the
-capabilities above, then write `meta/queue` from what the old page had
-hard-coded (groups, externals, notes), and `meta/profile` if missing.
-Steps keep their fields.
+Upgrade (a queue published from an older page, or titled "<Project> PR
+queue", the old name): read it first, publish `queue.html` (its `<title>`
+set to "<Project> contrib queue") to its `url` with the capabilities above,
+then write `meta/queue` from what the old page had hard-coded (groups,
+externals, notes), and `meta/profile` if missing. A `meta/queue.title`
+that still says "PR queue" overrides the page's heading: change it to
+"<Project> contrib queue". Steps keep their fields.
 
 Batches of work are groups in the project's one queue. When every step of
 a group is merged or closed, say so and let the user decide whether to

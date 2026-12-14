@@ -1,6 +1,6 @@
 ---
 name: upstream-contrib
-description: Contribute bug reports and fixes to an open-source project the user does not maintain, through a review loop that ends with the user filing on GitHub. Covers the project profile (its contributing and AI policies, the style of its merged PRs and addressed issues, the expertise of its maintainers, which the review agents take on), choosing between a PR alone and an issue plus fix PR, drafting texts in the maintainers' register, fix branches on the user's fork (tests commit, then fix commit), Fable reviews, and a "PR queue" artifact whose shared database is the state every machine and session works from. Use when the user reports or fixes a bug in someone else's project, asks to draft, review, reword, file or track an upstream issue, PR, branch or issue comment, mentions the PR queue, or when a turn starts with a request sent from a queue page.
+description: Contribute bug reports and fixes to an open-source project the user does not maintain, through a review loop that ends with the user filing on GitHub. Covers the project profile (its contributing and AI policies, the style of its merged PRs and addressed issues, the expertise of its maintainers, which the review agents take on), choosing between a PR alone and an issue plus fix PR, drafting texts in the maintainers' register, fix branches on the user's fork (tests commit, then fix commit), Fable reviews, and a "contrib queue" artifact whose shared database is the state every machine and session works from. Use when the user reports or fixes a bug in someone else's project, asks to draft, review, reword, file or track an upstream issue, PR, branch or issue comment, mentions the contrib queue (formerly "PR queue"), or when a turn starts with a request sent from a queue page.
 ---
 
 # Contributing upstream
@@ -57,8 +57,10 @@ Claude's memory directory. So:
 2. `git fetch origin` and `git fetch fork`, separately (a combined fetch
    failed in some setups).
 3. Find the project's queue: `Artifact` `action: "list"`, title "<Project>
-   PR queue", or the URL the user gave. No queue yet: create one
-   (`queue.md`, "A new queue").
+   contrib queue", or the URL the user gave. A queue still titled
+   "<Project> PR queue" has the old name: upgrade it (`queue.md`, "A new
+   queue, or upgrading an old one"). No queue yet: create one (same
+   section).
 4. Read `meta/profile`, `meta/queue`, `steps` and the open `requests` with
    `ArtifactData` (`out_dir` in the scratchpad; step documents can be
    large). No profile, or a stale one: derive it (`profile.md`) before
