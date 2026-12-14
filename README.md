@@ -29,6 +29,16 @@ projects.
   architecture, and extract facts cited to `<slug>@<commit>:<path>#L<a>-<b>`
   whose quotes are machine-checked against git. Shares the registry and
   facts tree with `ingest-document`.
+- `skills/upstream-contrib/` — contributing bug reports and fixes to a
+  project you don't maintain: a PR alone for simple or test-free
+  changes, an issue and a fix PR for the rest; tests-then-fix branches
+  on a fork; Fable reviews; filing only on request. Per project, it
+  derives a profile (contributing and AI rules to enforce, the style of
+  merged PRs and addressed issues, the maintainers' expertise for the
+  review agents). Ships a "PR queue" artifact page whose shared
+  database holds the profile and the work, for every machine and
+  session, with a GitHub-like draft and diff view and a box that sends
+  requests from the page to a Claude session.
 
 ## Layout
 
@@ -43,8 +53,14 @@ by an allowlist `.gitignore`.
 ├── README.md
 ├── LICENSE
 └── skills/
-    ├── lab-notebook/SKILL.md
-    └── session-backlog/SKILL.md
+    ├── ingest-document/
+    ├── ingest-repo/
+    ├── lab-notebook/
+    ├── narrative-science/
+    ├── ocaml/
+    ├── redact-publish/
+    ├── session-backlog/
+    └── upstream-contrib/
 ```
 
 ## Install
