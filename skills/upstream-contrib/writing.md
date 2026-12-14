@@ -14,8 +14,8 @@ A text carries only what the issue and the diff don't show:
 - the evidence: what was run, counts, a concrete before/after value.
 
 Before proposing a text, label every sentence issue-repeat, old-code,
-new-code or why/evidence, and drop all but the last kind. Short is the
-goal.
+new-code or why/evidence, and drop all but the last kind. A sentence
+giving the cause of the bug counts as why. Short is the goal.
 
 Issues: symptom first, then how it was seen (file, command, output,
 version pinned to a commit), then why it is wrong. Facts only: no

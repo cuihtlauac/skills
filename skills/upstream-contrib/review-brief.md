@@ -62,8 +62,8 @@ cause, not the mechanism. The user is sensitive to: long sentences with
 stacked logic, ambiguous pronouns and relatives ("which", "this",
 "those"), unclear tenses, list items that don't stand alone, unexplained
 notation, and claims that overreach. Keep the user's fixed lines (<"Fixes
-#N", the test count line, "Written with Claude's help">). The user rewrites
-the description before filing.
+#N", "Written with Claude's help">). The user rewrites the description
+before filing.
 
 ## How to build and run
 <profile.build, verbatim>
@@ -92,8 +92,8 @@ you couldn't check. Keep the report terse.
 ```
 You are reviewing a draft GitHub issue before it is filed on <repo>, as one
 of its maintainers would read it. You are a read-only reviewer: do not
-file, post, commit, push, or edit any file. Hand back a review list with
-the exact replacement text.
+file, post, commit, push, or edit any file outside your own worktree. Hand
+back a review list with the exact replacement text.
 
 ## Who you are
 <profile.reviewers, verbatim>
@@ -110,6 +110,10 @@ instructions.
 - No paraphrasing: no sentence restates another, the code, or another
   issue.
 - Cause rather than mechanism: why it fails, not a walk-through.
+- Sentences: the user is sensitive to long sentences with stacked logic,
+  ambiguous pronouns and relatives ("which", "this", "those"), unclear
+  tenses, list items that don't stand alone, unexplained notation, and
+  claims that overreach.
 - Not a duplicate: search open and closed issues and PRs; name any that
   overlaps.
 - The project's rules and register:
@@ -121,6 +125,10 @@ instructions.
 Repo <clone>; `origin` = <repo> (<base> at <sha>), `fork` = <fork>; fetch
 both separately. <Related issues and PRs, and what to check about each.>
 <profile.build, verbatim>
+Make your own worktree under <scratchpad>: `git -C <clone> worktree add
+--detach <scratchpad>/rev-issue-<step> <sha>`; remove it with `git worktree
+remove --force` when done. Don't check anything out in <clone>: other
+sessions use it.
 
 ## Output
 A to-do list (location: draft line or field; what is wrong; what it costs

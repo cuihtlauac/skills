@@ -9,32 +9,56 @@ what the page shows ("master", "#1201"; default: BASE). The diff is taken
 from the merge base of BASE and BRANCH. Output, on stdout:
 {"changes": {"base", "head", "commits": [...], "files": [...]}}, ready for
 an ArtifactData update with file_path.
+
+A queue document holds at most 256 KiB, drafts included, so the output is
+kept under MAX_BYTES: the hunks of the largest files are dropped first, and
+each such file, and `changes` itself, gets "truncated": true.
 """
 import json
 import re
 import subprocess
 import sys
 
+MAX_BYTES = 200_000
+
+# Settings that would change the patch text this script parses: external
+# diff drivers, textconv, path prefixes, blank context lines, colour.
+DIFF = ["-c", "diff.suppressBlankEmpty=false", "diff", "--no-color",
+        "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
+        "--dst-prefix=b/", "-M"]
+
 
 def git(repo, *args):
+    # A file git takes for text need not be UTF-8 (Latin-1 sources): show
+    # its undecodable bytes as U+FFFD rather than fail.
     return subprocess.run(["git", "-C", repo, *args], check=True,
-                          capture_output=True, text=True).stdout
+                          capture_output=True, encoding="utf-8",
+                          errors="replace").stdout
 
 
-def changes(repo, branch, base, base_label):
-    mb = git(repo, "merge-base", base, branch).strip()
-    head = git(repo, "rev-parse", branch).strip()
-    commits = []
-    for line in git(repo, "log", "--reverse", "--format=%H%x09%s",
-                    mb + ".." + branch).splitlines():
-        sha, subject = line.split("\t", 1)
-        commits.append({"sha": sha, "subject": subject})
+def numstat(repo, mb, branch):
+    """[(path, add, del)] in diff order. Paths come NUL-terminated and
+    unquoted, so any file name survives; binary files count 0/0."""
+    out = git(repo, *DIFF, "--numstat", "-z", mb, branch).split("\0")
+    entries, i = [], 0
+    while i < len(out) and out[i]:
+        add, dele, path = out[i].split("\t", 2)
+        if path == "":  # rename or copy: old and new paths follow
+            path, i = out[i + 2], i + 3
+        else:
+            i += 1
+        entries.append((path, int(add) if add != "-" else 0,
+                        int(dele) if dele != "-" else 0))
+    return entries
+
+
+def hunks_by_file(repo, mb, branch):
+    """[(status, hunks)] in diff order, one per `diff --git` header."""
     files, cur, hunk = [], None, None
     old = new = 0
-    for line in git(repo, "diff", "--no-color", "-M", "-U3", mb, branch).split("\n"):
+    for line in git(repo, *DIFF, "-U3", mb, branch).split("\n"):
         if line.startswith("diff --git "):
-            m = re.match(r"diff --git a/(.*) b/(.*)$", line)
-            cur = {"path": m.group(2), "status": "modified", "hunks": []}
+            cur = {"status": "modified", "hunks": []}
             files.append(cur)
             hunk = None
             continue
@@ -65,11 +89,38 @@ def changes(repo, branch, base, base_label):
             hunk["lines"].append([" ", old, new, line[1:]])
             old += 1
             new += 1
-    for f in files:  # binary files have no hunks: 0/0
-        f["add"] = sum(ln[0] == "+" for h in f["hunks"] for ln in h["lines"])
-        f["del"] = sum(ln[0] == "-" for h in f["hunks"] for ln in h["lines"])
-    return {"changes": {"base": base_label, "head": head,
-                        "commits": commits, "files": files}}
+    return files
+
+
+def size(doc):
+    return len(json.dumps(doc, ensure_ascii=False).encode("utf-8"))
+
+
+def changes(repo, branch, base, base_label):
+    mb = git(repo, "merge-base", base, branch).strip()
+    head = git(repo, "rev-parse", branch).strip()
+    commits = []
+    for line in git(repo, "log", "--reverse", "--format=%H%x09%s",
+                    mb + ".." + branch).splitlines():
+        sha, subject = line.split("\t", 1)
+        commits.append({"sha": sha, "subject": subject})
+    stats, patches = numstat(repo, mb, branch), hunks_by_file(repo, mb, branch)
+    if len(stats) != len(patches):
+        sys.exit("numstat lists %d files but the patch has %d"
+                 % (len(stats), len(patches)))
+    files = [{"path": path, "status": p["status"], "hunks": p["hunks"],
+              "add": add, "del": dele}
+             for (path, add, dele), p in zip(stats, patches)]
+    doc = {"changes": {"base": base_label, "head": head,
+                       "commits": commits, "files": files}}
+    while size(doc) > MAX_BYTES:
+        full = [f for f in files if f["hunks"]]
+        if not full:
+            sys.exit("over %d bytes even without any hunk" % MAX_BYTES)
+        big = max(full, key=lambda f: sum(len(h["lines"]) for h in f["hunks"]))
+        big["hunks"], big["truncated"] = [], True
+        doc["changes"]["truncated"] = True
+    return doc
 
 
 def main():
@@ -80,9 +131,10 @@ def main():
     doc = changes(repo, branch, base, label)
     json.dump(doc, sys.stdout, ensure_ascii=False)
     c = doc["changes"]
-    print("%s: %d commits, %d files, +%d -%d" % (
+    print("%s: %d commits, %d files, +%d -%d%s" % (
         branch, len(c["commits"]), len(c["files"]),
-        sum(f["add"] for f in c["files"]), sum(f["del"] for f in c["files"])),
+        sum(f["add"] for f in c["files"]), sum(f["del"] for f in c["files"]),
+        ", diff truncated" if c.get("truncated") else ""),
         file=sys.stderr)
 
 

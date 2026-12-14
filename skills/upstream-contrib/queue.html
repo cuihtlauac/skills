@@ -175,6 +175,7 @@ pre.notes-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font
 .file:not([open]) > summary { border-bottom: 0; }
 .file .path { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
 .badge { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; }
+.file .trunc { padding: 8px 10px; }
 .diff-scroll { overflow-x: auto; }
 table.diff { border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; min-width: 100%; }
 table.diff td { padding: 0 8px; vertical-align: top; }
@@ -277,6 +278,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     queue: ["sync", "ask"]
   };
   var NEEDS_TEXT = { apply: "Which items? For example “1 to 5”.", reword: "What should change?", ask: "Your question." };
+  var TOO_LONG = "Too long to hand to Claude now.";
   var STATUS_TEXT = { open: "waiting", taken: "in progress", done: "done", failed: "failed", declined: "declined", withdrawn: "withdrawn" };
   var rows = {};       // step id -> row parts
   var data = {};       // step id -> latest body
@@ -489,7 +491,7 @@ table.diff tr.ctx td.code::before { content: " "; }
 
   // ---- requests to Claude ----
   function stripInvisible(s) {
-    return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F­​-‏‪-‮⁠-⁤﻿-]/g, "");
+    return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\uE000-\uF8FF]|[\u{F0000}-\u{10FFFF}]/gu, "");
   }
   function sendable() { return canSend === "available" || canSend === "available_if_summoned" || canSend === "available_if_opened"; }
   function sessionLine() {
@@ -545,6 +547,8 @@ table.diff tr.ctx td.code::before { content: " "; }
       var id = "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       var label = (labelFor(stepId) + ": " + ACTIONS[action]).slice(0, 120);
       var payload = { label: label, requestId: id, step: stepId || null, action: action, text: text };
+      // The platform refuses a send over 4 KiB of JSON: save such a request, don't send it.
+      var tooLong = new TextEncoder().encode(JSON.stringify(payload)).length > 4000;
       // Delivery news (from the send's promise or its status callback) and the store's answer
       // arrive in any order; show the store's failure first, else the latest delivery news.
       var saved = null, delivery = null;
@@ -555,11 +559,12 @@ table.diff tr.ctx td.code::before { content: " "; }
           return;
         }
         if (delivery) { state.className = "send-state" + (delivery.err ? " err" : ""); state.textContent = delivery.text; return; }
-        if (saved) { state.className = "send-state"; state.textContent = trying ? "Saved; handing it to Claude…" : "Saved. The next Claude session that opens the queue takes it."; }
+        if (saved) { state.className = "send-state"; state.textContent = trying ? "Saved; handing it to Claude…" :
+          (tooLong && sendable() ? TOO_LONG + " " : "") + "Saved. The next Claude session that opens the queue takes it."; }
       }
       var trying = false;
       // Must run synchronously inside the submit gesture: nothing awaited before it.
-      if (room && sendable() && typeof room.sendToClaudeSession === "function") {
+      if (!tooLong && room && sendable() && typeof room.sendToClaudeSession === "function") {
         try {
           trying = true;
           room.sendToClaudeSession(payload, { deliver: "send", attachPresence: false, onStatus: function (s) {
@@ -572,7 +577,9 @@ table.diff tr.ctx td.code::before { content: " "; }
               to === "new" ? "Handing it to a new Claude conversation…" : "Confirm the send in the conversation beside this page." };
             show();
           }, function (e) {
-            delivery = { err: true, text: (e && e.code === "rate_limited") ? "Too many sends at once; it waits in the queue." :
+            var code = e && e.code;
+            delivery = { err: true, text: code === "rate_limited" ? "Too many sends at once; it waits in the queue." :
+              code === "invalid_argument" ? "Claude refused this text (" + str(e.message) + "); it waits in the queue." :
               "Claude could not be reached; it waits in the queue." };
             show();
           });
@@ -855,6 +862,14 @@ table.diff tr.ctx td.code::before { content: " "; }
     s.setAttribute("aria-label", a + " additions, " + d + " deletions");
     return s;
   }
+  // The PR's files on GitHub, else the branch compared with the main branch.
+  function fullDiffUrl(d) {
+    if (!hasRepo()) return null;
+    if (num(d.pr)) return gh() + "/pull/" + num(d.pr) + "/files";
+    if (!validBranch(d.branch) || !REPO_RE.test(cfg.fork)) return null;
+    var parts = cfg.fork.split("/");
+    return gh() + "/compare/" + cfg.base + "..." + parts[0] + ":" + parts[1] + ":" + d.branch;
+  }
   function renderChanges(id) {
     var r = rows[id], d = data[id];
     if (!r || !d || !d.changes || r.changesDone) return;
@@ -904,6 +919,12 @@ table.diff tr.ctx td.code::before { content: " "; }
           tb.append(tr);
         });
       });
+      if (f.truncated) {
+        var tn = el("p", "base-note trunc", "This file's diff is too large to keep in the queue. ");
+        var full = fullDiffUrl(d);
+        if (full) tn.append(link(full, "See it on GitHub"));
+        det.append(tn);
+      }
       table.append(tb); scroll.append(table); det.append(scroll);
       box.append(det); fileEls.push(det);
     });

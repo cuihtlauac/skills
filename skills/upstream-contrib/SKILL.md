@@ -166,9 +166,10 @@ always win.
 
 ## Tooling notes
 
-- `gh issue view` has printed nothing in this setup; `gh api
-  repos/<repo>/issues/N` works.
-- zsh neither word-splits unquoted variables nor reads `$b:c` literally;
-  use `sh -c` or `${b}` in loops that build commands.
+- If `gh issue view` prints nothing, `gh api repos/<repo>/issues/N`
+  gives the same issue.
+- zsh neither word-splits unquoted variables nor reads `$b:c` literally
+  (`:c` is a modifier); in loops that build commands, use `${=b}` to
+  split, `${b}` before a `:`, or `sh -c`.
 - Project build quirks (toolchains, switches, test harness flags) belong in
   the profile's `build` section, where reviewers get them too.

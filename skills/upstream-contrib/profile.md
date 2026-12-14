@@ -18,15 +18,19 @@ It answers three questions:
 
 ## Fields of `meta/profile`
 
-Every field but the first five is Markdown, written for the session and the
-review agents, terse, each claim with its source (file, PR or issue number).
+The five sections (`policies`, `style`, `reviewers`, `build`, `routing`)
+are Markdown, written for the session and the review agents, terse, each
+claim with its source (file, PR or issue number). The other fields are plain
+values; `edited` is an object.
 
 | Field | Content |
 | :--- | :--- |
 | `project` | short name used in titles ("Catala") |
 | `repo`, `fork`, `base` | `Owner/repo` upstream, the user's fork, the main branch |
 | `derivedAt` | ms timestamp |
-| `derivedFrom` | what was read: the main-branch SHA, PR and issue ranges sampled |
+| `derivedFrom` | what was read, on one plain line (the page shows it after "Derived … from"): PR and issue ranges sampled |
+| `derivedSha` | the main-branch SHA the profile was derived at |
+| `policyPaths` | `[path]`: the repo-relative files read for `policies` in step 1 |
 | `policies` | the rules to enforce, each quoted or cited |
 | `style` | the measured register for issues, PRs, commits and comments |
 | `reviewers` | the maintainers, their expertise, what they push back on, what "correct" means here: the persona for review agents |
@@ -62,7 +66,8 @@ repos/<owner>/.github/contents/…`), whichever exist:
 Write each rule as the project states it, quoted or closely cited, then
 what it means for a contribution by the user with Claude's help (who writes
 the description, what to disclose, what scope to keep, whether to ask
-before a large change).
+before a large change). Record every file read in `policyPaths`, those of
+the org's `.github` repository as `<owner>/.github:<path>`.
 
 ### 2. Style
 
@@ -115,8 +120,12 @@ machine's local name, or give the name as "was <name>".
 
 Re-derive the affected section, and tell the user what changed, when:
 - it is over three months old;
-- the policy files changed since `derivedFrom` (`git log --oneline
-  <sha>..origin/<base> -- 'CONTRIBUTING*' .github/ 'CHANGELOG*'`);
+- the policy files changed since it was derived (`git log --oneline
+  <derivedSha>..origin/<base> -- <policyPaths…>`; for the org's `.github`
+  files, `gh api 'repos/<owner>/.github/commits?path=<path>&since=<derivedAt
+  as ISO 8601>'` lists the commits), or a new one appeared (`git diff
+  --name-only --diff-filter=A <derivedSha> origin/<base>`, matched against
+  the patterns of step 1);
 - a maintainer pushes back on a contribution's form or scope: add what they
   said to `policies` or `style`, with the PR number;
 - working on a branch reveals a build quirk: add it to `build`.
