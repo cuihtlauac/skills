@@ -28,6 +28,8 @@ Other files here:
 - `queue.html`: the queue page to publish for a new queue.
 - `scripts/branch_changes.py`: a branch's commits and diff as the queue's
   `changes` field.
+- `scripts/queue_name.py`: a fresh name for a new queue, a tributary picked
+  at random.
 
 ## Shared state, several machines
 
@@ -56,11 +58,13 @@ Claude's memory directory. So:
    there is none). Check it has a `fork` remote on the user's account.
 2. `git fetch origin` and `git fetch fork`, separately (a combined fetch
    failed in some setups).
-3. Find the project's queue: `Artifact` `action: "list"`, title "<Project>
-   contrib queue", or the URL the user gave. A queue still titled
-   "<Project> PR queue" has the old name: upgrade it (`queue.md`, "A new
-   queue, or upgrading an old one"). No queue yet: create one (same
-   section).
+3. Find the project's queue: the URL the user gave, or the queue they
+   named ("the Moselle queue"), or else `Artifact` `action: "list"`,
+   titles starting "<Project> contrib queue". Several and none named: ask
+   which, listing their names. A queue titled "<Project> PR queue" (the
+   old name) or without a name: upgrade it (`queue.md`, "A new queue, or
+   upgrading an old one"). No queue yet, or the user asks for a fresh one:
+   create one (same section), and give the user its name with its link.
 4. Read `meta/profile`, `meta/queue`, `steps` and the open `requests` with
    `ArtifactData` (`out_dir` in the scratchpad; step documents can be
    large). No profile, or a stale one: derive it (`profile.md`) before

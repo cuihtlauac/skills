@@ -368,7 +368,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     m = queueMeta = m || {};
     applyCfg();
     document.getElementById("eyebrow").textContent = str(m.eyebrow) || (hasRepo() ? cfg.repo + (REPO_RE.test(cfg.fork) ? " \u00b7 branches on " + cfg.fork : "") : "");
-    document.getElementById("heading").textContent = str(m.title) || (str(profile.project) ? profile.project + " contrib queue" : "Contrib queue");
+    document.getElementById("heading").textContent = str(m.title) || ((str(profile.project) ? profile.project + " contrib queue" : "Contrib queue") + (str(m.name) ? " · " + str(m.name) : ""));
     document.getElementById("lede").textContent = str(m.lede);
     var ext = document.getElementById("externals"); ext.textContent = "";
     (Array.isArray(m.externals) ? m.externals : []).forEach(function (x) {
