@@ -32,14 +32,14 @@ The page shows it, editable, under "Project profile".
 | `notes` | `[string]`: reminders at the bottom |
 | `syncedAt` | ms timestamp of the last full sync with GitHub |
 
-`steps/sNN` (one per item; ids `s01`, `s02`, … never reused)
+`steps/sNN` (one per item; see "Identifiers" for how ids are given)
 
 | Field | Meaning |
 | :--- | :--- |
-| `order`, `group` | position (integer) and `groups[].id` |
+| `order`, `group` | position (integer, the sort key) and `groups[].id` |
 | `kind` | `issue` (draft issue), `pr` (branch + PR text), `comment` (issue comment) |
 | `issue` | the issue number: the one fixed (`pr`), commented on (`comment`), or filed (`issue`, once filed) |
-| `title`, `why` | short name; one sentence on why it sits there |
+| `title`, `why` | short name, without "Issue:"/"PR:" or the GitHub number (the row shows both); one sentence on why it sits there |
 | `branch` | branch name on the fork (`pr` only) |
 | `dependsOn` | free text: "#1201", "the reporter's answer on #1217" |
 | `needsPrOf` | step id whose PR number this one waits for (stacked branch) |
@@ -77,6 +77,30 @@ The page shows it, editable, under "Project profile".
   `file_path`. Use `str_replace` for small edits to a long draft.
 - Several documents at once: one `batch`.
 - No local paths, hostnames or usernames in any field.
+
+## Identifiers
+
+One name per thing, the same in every field, on the page and in what the
+user types:
+
+- **A step is its id**, `sNN`. The page shows it beside each row's title,
+  so what the user reads there is what they type. Give a new step the
+  next free id in filing order, so ids and positions agree, and refer to
+  steps by id everywhere: `dependsOn`, `needsPrOf`, `why`, `draftNotes`,
+  `meta/queue` notes. Never by position ("the third PR") or by a former id.
+- **An id does not change and is not reused**, so that references, requests
+  and other sessions stay right; moving a step only changes `order`. The
+  one exception is the user asking to renumber (ids out of filing order),
+  and only with no `open` or `taken` request: in one pinned `batch`, `set`
+  every step under its new id and rewrite every reference to an old id in
+  all string fields of the steps and of `meta/queue`, placeholders
+  included; leave `changes` as is. Tell the user the old → new mapping.
+- **A number not known yet** is a placeholder: `#ISSUE_sNN` (the issue that
+  step `sNN` files) or `#PR_sNN` (its PR), including a step's own PR in a
+  proposed CHANGES entry. No other form (`#PR`, `#ISSUE_S06`).
+- **GitHub numbers**: `#N` is the upstream repository only, in every field,
+  notes included: the page links a bare `#N` to it. Anything else is
+  qualified, `owner/repo#N` (`ocaml/ocaml#1925`).
 
 ## Branches across machines
 
