@@ -147,7 +147,8 @@ comment"), from the terminal or from a page request the user confirmed
 (`queue.md`). Then:
 - Read the step fresh and file its `draftTitle`/`draftBody` verbatim.
   Don't "fix" text the user edited; if something in it is wrong, stop and
-  say so.
+  say so. A placeholder still in it (`#ISSUE_sNN`, `#PR_sNN`) means a step
+  it needs is not filed: stop and say which.
 - Check it against the profile's policies (required template sections or
   checkboxes, AI disclosure, sign-off) and run the `redact-publish` checks.
 - Issue: `gh issue create -R <repo> --title … --body-file …`. PR: `gh pr
@@ -155,7 +156,10 @@ comment"), from the terminal or from a page request the user confirmed
   --body-file …` (a stacked PR still targets the main branch; its text
   says what it is stacked on). Comment: `gh issue comment N -R <repo>
   --body-file …`.
-- Write the number back, tick `filed`/`posted`, set `syncedAt`.
+- Write the number back, tick `filed`/`posted`, set `syncedAt`. Then
+  replace this step's placeholder (`#ISSUE_sNN` or `#PR_sNN`) with the
+  number in the other steps (`str_replace`, `replace_all`); in a step whose
+  `draftEdited` is true, ask first.
 
 ## The user's defaults
 
