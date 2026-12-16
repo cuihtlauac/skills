@@ -169,8 +169,8 @@ makes that safe:
    code blocks, table cells; a code block has no sentences. Sentences
    follow Unicode sentence breaks (`Intl.Segmenter`: a full stop before a
    lowercase word does not end one, "e.g. Fixes" does), and a line break
-   also ends one. Quote the sentence back in
-   the reply, so a miscount shows.
+   also ends one. Quote the sentence back in the reply, so a miscount
+   shows.
 3. **Reply.** Update `{status, reply, doneAt}`: what was done, the SHAs
    pushed, the decisions waiting for the user, in a few lines of Markdown.
    Say the same in the terminal.
