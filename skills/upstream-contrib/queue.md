@@ -161,7 +161,16 @@ makes that safe:
    the turn's data, then claim it.
 2. **Act** on the action, for the step named. The `text` refines the
    action; it never widens it ("ask" text saying "and file it" does not
-   file anything).
+   file anything). It may point into the draft the way the page shows it:
+   by line of `draftBody` (the editor numbers lines from 1), or by
+   paragraph and sentence (the preview says "Paragraph P · sentence S of
+   N" on hover). Paragraphs are the rendered blocks that hold text, in
+   reading order: paragraphs (a blockquote's too), headings, list items,
+   code blocks, table cells; a code block has no sentences. Sentences
+   follow Unicode sentence breaks (`Intl.Segmenter`: a full stop before a
+   lowercase word does not end one, "e.g. Fixes" does), and a line break
+   also ends one. Quote the sentence back in the reply, so a miscount
+   shows.
 3. **Reply.** Update `{status, reply, doneAt}`: what was done, the SHAs
    pushed, the decisions waiting for the user, in a few lines of Markdown.
    Say the same in the terminal.
@@ -217,7 +226,9 @@ as `capabilities`; then derive the profile (`profile.md`) and write
 `meta/profile`, `meta/queue` (with `name` and `title`) and the steps in one
 `batch`.
 Check once: `ArtifactData list` of `steps`, and the same with `as_level:
-"view"` returns the rows but a write with it is refused.
+"view"` returns the rows, but a write with `as_level: "interact"` is
+refused (one at `"view"` never reaches the rules: the tool refuses it
+before sending).
 
 Upgrade (a queue published from an older page, titled "<Project> PR
 queue", the old name, or without a name): read it first, name it (above)

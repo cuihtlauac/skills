@@ -1,5 +1,5 @@
 <title>Contrib queue</title>
-<meta name="claude:search" content="A filing queue for contributions to an upstream project: its contributing rules, style and maintainers profile, then draft issues, fix branches and issue comments, grouped and ordered. Each row shows the issue, branch, checks for review, filing, changelog and merge, an editable draft with a rendered preview, the commits and diff, its GitHub status, and a box to send a request to Claude and read the answer.">
+<meta name="claude:search" content="A filing queue for contributions to an upstream project: its contributing rules, style and maintainers profile, then draft issues, fix branches and issue comments, grouped and ordered. Each row shows the issue, branch, checks for review, filing, changelog and merge, an editable draft with line numbers and a rendered preview that names each sentence's paragraph and place on hover, the commits and diff, its GitHub status, and a box to send a request to Claude and read the answer.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,6 +26,7 @@
   --hunk-bg: #e8eef6;
   --add-mark: #2d7a4f;
   --del-mark: #b42318;
+  --hl: #fdf1c7;
   --font-display: "Source Serif 4", Georgia, "Times New Roman", serif;
   --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -36,7 +37,7 @@
     --accent: #8fb6de; --accent-soft: #1f2d3d; --ok: #7cc79b; --ok-soft: #18291f;
     --warn: #e2b267; --warn-soft: #2d2415; --bad: #f08a7e; color-scheme: dark;
     --add-bg: #15291d; --add-num: #1c3626; --del-bg: #2e1818; --del-num: #3d1f1f; --hunk-bg: #1c2633;
-    --add-mark: #7cc79b; --del-mark: #f08a7e;
+    --add-mark: #7cc79b; --del-mark: #f08a7e; --hl: #3a3217;
   }
 }
 :root[data-theme="dark"] {
@@ -44,7 +45,7 @@
   --accent: #8fb6de; --accent-soft: #1f2d3d; --ok: #7cc79b; --ok-soft: #18291f;
   --warn: #e2b267; --warn-soft: #2d2415; --bad: #f08a7e; color-scheme: dark;
   --add-bg: #15291d; --add-num: #1c3626; --del-bg: #2e1818; --del-num: #3d1f1f; --hunk-bg: #1c2633;
-  --add-mark: #7cc79b; --del-mark: #f08a7e;
+  --add-mark: #7cc79b; --del-mark: #f08a7e; --hl: #3a3217;
 }
 body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5; }
 .wrap { max-width: 860px; margin: 0 auto; padding-block: 32px 64px;
@@ -117,6 +118,24 @@ textarea { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; 
   resize: vertical; field-sizing: content; min-height: 8em; max-height: 40em; }
 textarea.short { min-height: 4em; max-height: 16em; font-family: var(--font-body); font-size: 14px; }
 .draft-title:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Line-numbered textarea: the gutter's numbers are as tall as each source line wraps, measured on a hidden copy. */
+.lined { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); border: 1px solid var(--line);
+  border-radius: 4px; background: var(--bg); }
+.lined[hidden] { display: none; }
+.lined:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lined textarea { border: 0; border-radius: 0 4px 4px 0; background: transparent; white-space: pre-wrap; overflow-wrap: break-word; }
+.lined textarea:focus-visible { outline: none; }
+.gutter { position: relative; overflow: hidden; border-right: 1px solid var(--line); user-select: none; font-family: var(--font-mono);
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gutter-in { position: absolute; inset: 0 0 auto 0; padding-right: 8px; text-align: right; }
+.gutter-in div { overflow: hidden; }
+.lined-mirror { position: absolute; top: 0; left: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none;
+  white-space: pre-wrap; overflow-wrap: break-word; }
+/* Preview: each sentence names its paragraph and its place on hover. */
+.md-view .sent.hl, .md-view pre.hl { background: var(--hl); border-radius: 2px; }
+.sent-tip { position: fixed; z-index: 10; pointer-events: none; font-family: var(--font-mono); font-size: 12px; line-height: 1.4;
+  color: var(--surface); background: var(--ink); border-radius: 4px; padding: 3px 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sent-tip[hidden] { display: none; }
 .save-state { font-size: 13px; color: var(--muted); }
 .save-state.err { color: var(--warn); }
 pre.notes-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12.5px;
@@ -349,6 +368,125 @@ table.diff tr.ctx td.code::before { content: " "; }
     box.querySelectorAll("input[type=checkbox]").forEach(function (c) { c.disabled = true; });
   }
 
+  // Line numbers beside a Markdown textarea, one per source line, each as tall as that line wraps.
+  function lineNumbers(ta) {
+    var box = el("div", "lined"), gutter = el("div", "gutter"), nums = el("div", "gutter-in"), mirror = el("div", "lined-mirror");
+    gutter.setAttribute("aria-hidden", "true"); mirror.setAttribute("aria-hidden", "true");
+    gutter.append(nums); box.append(gutter, ta, mirror);
+    var queued = false;
+    function scroll() { nums.style.transform = "translateY(" + (-ta.scrollTop) + "px)"; }
+    function refresh() {
+      queued = false;
+      var lines = ta.value.split("\n");
+      gutter.style.width = "calc(" + (Math.max(2, String(lines.length).length) + 1) + "ch + 8px)";
+      var cs = getComputedStyle(ta), w = ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      if (!(w > 0)) return; // hidden: the resize observer calls again once it shows
+      ["fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "wordSpacing", "tabSize"].forEach(function (k) { mirror.style[k] = cs[k]; });
+      mirror.style.width = w + "px";
+      mirror.textContent = "";
+      lines.forEach(function (l) { mirror.append(el("div", null, l || " ")); });
+      var frag = document.createDocumentFragment();
+      Array.prototype.forEach.call(mirror.children, function (d, i) {
+        var n = el("div", null, String(i + 1));
+        n.style.height = d.getBoundingClientRect().height + "px"; n.style.lineHeight = cs.lineHeight;
+        frag.append(n);
+      });
+      nums.textContent = ""; nums.append(frag);
+      mirror.textContent = "";
+      nums.style.paddingTop = cs.paddingTop;
+      scroll();
+    }
+    function later() { if (!queued) { queued = true; requestAnimationFrame(refresh); } }
+    ta.addEventListener("input", later);
+    ta.addEventListener("scroll", scroll);
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(later).observe(ta);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(later);
+    return { el: box, refresh: later };
+  }
+
+  // Preview: number the rendered blocks that hold text (paragraphs, headings, list items, code blocks, table cells)
+  // in reading order, split each into sentences (a line break also ends one), and say "Paragraph P · sentence S of N" on hover.
+  var UNITS = "p, li, h1, h2, h3, h4, h5, h6, pre, th, td";
+  var STOP = UNITS + ", ul, ol, table, blockquote";
+  var UNIT_KIND = { LI: "list item", PRE: "code block", TH: "table cell", TD: "table cell",
+    H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading", H6: "heading" };
+  var segmenter = null;
+  try { if (typeof Intl !== "undefined" && Intl.Segmenter) segmenter = new Intl.Segmenter("en", { granularity: "sentence" }); } catch (e) { segmenter = null; }
+  function sentenceRanges(s) {
+    var out = [];
+    function keep(a, b) {
+      while (a < b && /\s/.test(s[a])) a++;
+      while (b > a && /\s/.test(s[b - 1])) b--;
+      if (b > a) out.push([a, b]);
+    }
+    s.split("\n").reduce(function (at, line) {
+      if (segmenter) Array.from(segmenter.segment(line), function (g) { keep(at + g.index, at + g.index + g.segment.length); });
+      else { var re = /[^.!?]+(?:[.!?]+["')\]]*|$)/g, m; while ((m = re.exec(line)) && m[0]) keep(at + m.index, at + m.index + m[0].length); }
+      return at + line.length + 1;
+    }, 0);
+    return out;
+  }
+  function annotateSentences(box) {
+    var p = 0;
+    box.querySelectorAll(UNITS).forEach(function (unit) {
+      var parts = [], s = "";
+      (function collect(node) {
+        node.childNodes.forEach(function (c) {
+          if (c.nodeType === 3) { parts.push({ node: c, at: s.length }); s += c.nodeValue; }
+          else if (c.nodeType === 1) {
+            if (c.tagName === "BR") s += "\n";
+            else if (!c.matches(STOP)) collect(c);
+          }
+        });
+      })(unit);
+      if (!/\S/.test(s)) return;
+      p++;
+      var kind = UNIT_KIND[unit.tagName] || "";
+      if (unit.tagName === "PRE") { unit.dataset.p = p; unit.dataset.kind = kind; return; }
+      var ranges = sentenceRanges(s);
+      parts.forEach(function (part) {
+        var a0 = part.at, b0 = a0 + part.node.nodeValue.length, pos = a0, frag = null;
+        ranges.forEach(function (r, i) {
+          var a = Math.max(r[0], a0), b = Math.min(r[1], b0);
+          if (a >= b) return;
+          frag = frag || document.createDocumentFragment();
+          if (a > pos) frag.append(document.createTextNode(s.slice(pos, a)));
+          var sp = el("span", "sent", s.slice(a, b));
+          sp.dataset.p = p; sp.dataset.s = i + 1; sp.dataset.n = ranges.length; if (kind) sp.dataset.kind = kind;
+          frag.append(sp); pos = b;
+        });
+        if (!frag) return;
+        if (pos < b0) frag.append(document.createTextNode(s.slice(pos, b0)));
+        part.node.parentNode.replaceChild(frag, part.node);
+      });
+    });
+  }
+  var sentTip = null, clearTip = null;
+  window.addEventListener("scroll", function () { if (clearTip) clearTip(); }, true);
+  function sentenceTips(box) {
+    var lit = [];
+    function clear() { lit.forEach(function (n) { n.classList.remove("hl"); }); lit = []; if (sentTip) sentTip.hidden = true; }
+    box.addEventListener("mouseover", function (ev) {
+      var t = ev.target.closest && ev.target.closest("[data-p]");
+      if (!t || !box.contains(t)) { clear(); return; }
+      clear(); clearTip = clear;
+      var d = t.dataset, sel = '[data-p="' + d.p + '"]' + (d.s ? '[data-s="' + d.s + '"]' : "");
+      lit = Array.prototype.slice.call(box.querySelectorAll(sel));
+      lit.forEach(function (n) { n.classList.add("hl"); });
+      if (!sentTip) { sentTip = el("div", "sent-tip"); sentTip.setAttribute("role", "tooltip"); document.body.append(sentTip); }
+      sentTip.textContent = "Paragraph " + d.p + (d.kind ? " (" + d.kind + ")" : "") + (d.s ? " \u00b7 sentence " + d.s + " of " + d.n : "");
+      sentTip.hidden = false;
+      var rects = Array.prototype.slice.call(t.getClientRects()), r = rects[0];
+      rects.forEach(function (q) { if (ev.clientY >= q.top && ev.clientY <= q.bottom) r = q; });
+      if (!r) return;
+      var tw = sentTip.offsetWidth, th = sentTip.offsetHeight;
+      var x = Math.min(Math.max(8, ev.clientX - tw / 2), window.innerWidth - tw - 8);
+      var y = r.top - th - 6 >= 4 ? r.top - th - 6 : r.bottom + 6;
+      sentTip.style.left = x + "px"; sentTip.style.top = y + "px";
+    });
+    box.addEventListener("mouseleave", clear);
+  }
+
   function write(path, patch, mode) {
     if (!db) return Promise.resolve(false);
     var prev = pending[path] || Promise.resolve();
@@ -415,13 +553,15 @@ table.diff tr.ctx td.code::before { content: " "; }
       var btn = el("button", "btn mode", "Edit"); btn.type = "button"; btn.id = "profile-mode-" + key;
       head.append(who, btn);
       var view = el("div", "md-view");
-      var ta = document.createElement("textarea"); ta.id = "profile-text-" + key; ta.hidden = true;
+      var ta = document.createElement("textarea"); ta.id = "profile-text-" + key;
       ta.setAttribute("aria-label", f[1]);
+      var lined = lineNumbers(ta); lined.el.hidden = true;
+      sentenceTips(view);
       var st = el("span", "save-state"); st.setAttribute("aria-live", "polite");
       var editing = false, dirty = false, timer = null;
       function setEdit(on) {
-        editing = on; ta.hidden = !on; view.hidden = on; btn.textContent = on ? "Preview" : "Edit";
-        if (on) { fitRows(ta); ta.focus(); } else renderMarkdown(view, ta.value);
+        editing = on; lined.el.hidden = !on; view.hidden = on; btn.textContent = on ? "Preview" : "Edit";
+        if (on) { fitRows(ta); ta.focus(); } else renderProfileView(view, ta.value);
       }
       function save() {
         timer = null;
@@ -437,14 +577,15 @@ table.diff tr.ctx td.code::before { content: " "; }
       btn.addEventListener("click", function () { setEdit(!editing); });
       ta.addEventListener("input", function () { dirty = true; st.textContent = "Edited"; fitRows(ta); if (timer) clearTimeout(timer); timer = setTimeout(save, 800); });
       ta.addEventListener("blur", function () { if (timer) { clearTimeout(timer); save(); } });
-      pin.append(head, view, ta, st);
+      pin.append(head, view, lined.el, st);
       part.append(psum, pin);
       inner.append(part);
-      profileParts[key] = { part: part, view: view, ta: ta, who: who, isDirty: function () { return dirty; }, isEditing: function () { return editing; } };
+      profileParts[key] = { part: part, view: view, ta: ta, who: who, refreshLines: lined.refresh, isDirty: function () { return dirty; }, isEditing: function () { return editing; } };
     });
     fold.append(sum, inner);
     sec.append(fold);
   }
+  function renderProfileView(view, text) { renderMarkdown(view, text); annotateSentences(view); }
   function renderProfile(p) {
     profile = p || {};
     applyCfg();
@@ -461,8 +602,8 @@ table.diff tr.ctx td.code::before { content: " "; }
       var k = f[0], part = profileParts[k], v = str(profile[k]);
       part.part.hidden = !v && k === "routing";
       part.who.textContent = edited[k] ? "Edited by you" : "Derived by Claude";
-      if (document.activeElement !== part.ta && !part.isDirty()) part.ta.value = v;
-      if (!part.isEditing()) renderMarkdown(part.view, part.ta.value || "_Not derived yet._");
+      if (document.activeElement !== part.ta && !part.isDirty()) { part.ta.value = v; part.refreshLines(); }
+      if (!part.isEditing()) renderProfileView(part.view, part.ta.value || "_Not derived yet._");
     });
     renderMeta(queueMeta);
   }
@@ -700,12 +841,15 @@ table.diff tr.ctx td.code::before { content: " "; }
     var mdBtn = el("button", "btn mode", "Preview"); mdBtn.type = "button"; mdBtn.id = "draft-mode-" + id;
     mdBtn.setAttribute("aria-controls", "draft-md-" + id);
     dBodyHead.append(dBodyLabel, mdBtn);
+    var lined = lineNumbers(dBody);
     var mdView = el("div", "md-view"); mdView.id = "draft-md-" + id; mdView.hidden = true;
+    sentenceTips(mdView);
     var preview = false;
+    function renderPreview() { renderMarkdown(mdView, dBody.value); annotateSentences(mdView); }
     function setPreview(on) {
       preview = on;
-      if (on) renderMarkdown(mdView, dBody.value);
-      mdView.hidden = !on; dBody.hidden = on;
+      if (on) renderPreview();
+      mdView.hidden = !on; lined.el.hidden = on;
       mdBtn.textContent = on ? "Edit Markdown" : "Preview";
       if (!on) dBody.focus();
     }
@@ -745,7 +889,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     copyRow.append(copyT, copyB, saveState, copied);
     var dNotesLabel = el("p", "draft-label", "Not for GitHub");
     var dNotes = el("pre", "notes-text");
-    inner.append(dTitleLabel, dTitle, dBodyHead, dBody, mdView, copyRow, dNotesLabel, dNotes);
+    inner.append(dTitleLabel, dTitle, dBodyHead, lined.el, mdView, copyRow, dNotesLabel, dNotes);
     draft.append(sum, inner);
     function copy(text, node, what) {
       function fallback() { node.focus(); node.select(); copied.textContent = "Selected; press Ctrl+C or ⌘C to copy the " + what + "."; }
@@ -769,7 +913,7 @@ table.diff tr.ctx td.code::before { content: " "; }
                  checks: checks, numInput: numInput, fableN: fableN, links: links, draft: draft,
                  dTitle: dTitle, dBody: dBody, dNotes: dNotes, dNotesLabel: dNotesLabel, dirty: dirty,
                  changes: changes, csum: csum, cinner: cinner, changesHead: null, changesDone: false,
-                 refreshPreview: function () { if (preview) renderMarkdown(mdView, dBody.value); } };
+                 refreshPreview: function () { lined.refresh(); if (preview) renderPreview(); } };
     return rows[id];
   }
 
