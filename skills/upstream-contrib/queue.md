@@ -1,12 +1,17 @@
 # The contrib queue
 
-One private artifact per upstream project ("<Project> contrib queue") whose
-database is the shared state of the contribution work: the project profile,
-and one row per step, grouped and ordered, each with its
+A private artifact ("<Project> contrib queue · <Name>") whose database is
+the shared state of the contribution work on one upstream project: the
+project profile, and one row per step, grouped and ordered, each with its
 checks, PR/issue number, draft text the user edits in place, the branch's
 commits and diff, its GitHub status, and requests the user sends from the
 page to a Claude session. Every machine and every session reads and writes
 the same database; nothing about the queue lives in local files.
+
+A project usually has one queue, but the user may start a fresh one beside
+it. Each queue has a name, picked at random among tributaries (rivers that
+flow into another river), so that queues are told apart by name: "the
+Moselle queue". The name never changes once given.
 
 ## Data model
 
@@ -19,7 +24,8 @@ The page shows it, editable, under "Project profile".
 
 | Field | Meaning |
 | :--- | :--- |
-| `title`, `eyebrow`, `lede` | page heading, small line above it, one-sentence summary |
+| `name` | the queue's name, a tributary ("Moselle"); also at the end of the artifact's title |
+| `title`, `eyebrow`, `lede` | page heading ("<Project> contrib queue · <Name>"), small line above it, one-sentence summary |
 | `repo`, `fork`, `base` | upstream `Owner/repo`, the user's fork, the main branch (as in the profile) |
 | `groups` | `[{id, title, note}]` in display order, e.g. `prep` (issue comments), `batch1`, `batch2` |
 | `externals` | `[{label, text}]`: dependencies on other people's PRs, shown as a warning band |
@@ -165,9 +171,15 @@ reach the session; reply into the thread and resolve it when done.
 
 ## A new queue, or upgrading an old one
 
-New: copy `queue.html` to the scratchpad, set its `<title>` to "<Project>
-contrib queue", and publish it with `icon: "list"`, a one-sentence
-`description`, and
+Name: list the user's artifacts (`Artifact` `action: "list"`, `scope:
+"all"`, `limit: 200`), take the name after " · " in every title of the form
+"… contrib queue · <Name>", and run `scripts/queue_name.py <names…>`: it
+prints a tributary none of them uses, picked at random. Don't pick one
+yourself.
+
+New: name the queue, copy `queue.html` to the scratchpad, set its `<title>`
+to "<Project> contrib queue · <Name>", and publish it with `icon: "list"`,
+a one-sentence `description`, and
 
 ```json
 {"db": {"rules": [
@@ -178,18 +190,21 @@ contrib queue", and publish it with `icon: "list"`, a one-sentence
 ```
 
 as `capabilities`; then derive the profile (`profile.md`) and write
-`meta/profile`, `meta/queue` and the steps in one `batch`.
+`meta/profile`, `meta/queue` (with `name` and `title`) and the steps in one
+`batch`.
 Check once: `ArtifactData list` of `steps`, and the same with `as_level:
 "view"` returns the rows but a write with it is refused.
 
-Upgrade (a queue published from an older page, or titled "<Project> PR
-queue", the old name): read it first, publish `queue.html` (its `<title>`
-set to "<Project> contrib queue") to its `url` with the capabilities above,
-then write `meta/queue` from what the old page had hard-coded (groups,
-externals, notes), and `meta/profile` if missing. A `meta/queue.title`
-that still says "PR queue" overrides the page's heading: change it to
-"<Project> contrib queue". Steps keep their fields.
+Upgrade (a queue published from an older page, titled "<Project> PR
+queue", the old name, or without a name): read it first, name it (above)
+unless `meta/queue.name` is set, publish `queue.html` (its `<title>` set
+to "<Project> contrib queue · <Name>") to its `url` with the capabilities
+above, then write `meta/queue` from what the old page had hard-coded
+(groups, externals, notes), with `name`, and `meta/profile` if missing. A
+`meta/queue.title` that differs from "<Project> contrib queue · <Name>"
+(it says "PR queue", or lacks the name) overrides the page's heading: set
+it to that. Steps keep their fields.
 
-Batches of work are groups in the project's one queue. When every step of
-a group is merged or closed, say so and let the user decide whether to
-delete those steps; the profile stays.
+Batches of work are groups in a queue. When every step of a group is merged
+or closed, say so and let the user decide whether to delete those steps;
+the profile stays.

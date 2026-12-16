@@ -35,7 +35,8 @@ projects.
   on a fork; Fable reviews; filing only on request. Per project, it
   derives a profile (contributing and AI rules to enforce, the style of
   merged PRs and addressed issues, the maintainers' expertise for the
-  review agents). Ships a "contrib queue" artifact page whose shared
+  review agents). Ships a "contrib queue" artifact page, each queue
+  named after a tributary picked at random, whose shared
   database holds the profile and the work, for every machine and
   session, with a GitHub-like draft and diff view and a box that sends
   requests from the page to a Claude session.
