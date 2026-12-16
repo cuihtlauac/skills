@@ -295,7 +295,6 @@ table.diff tr.ctx td.code::before { content: " "; }
     return e;
   }
   function link(href, text) { var a = el("a", null, text); a.href = href; a.rel = "noopener"; a.target = "_blank"; return a; }
-  function pad(n) { return String(n).padStart(2, "0"); }
   function fitRows(ta) {
     if (typeof CSS !== "undefined" && CSS.supports && CSS.supports("field-sizing", "content")) return;
     ta.rows = Math.min(30, Math.max(4, ta.value.split("\n").length + 1));
@@ -511,7 +510,7 @@ table.diff tr.ctx td.code::before { content: " "; }
   function labelFor(stepId) {
     var d = stepId && data[stepId];
     if (!d) return "Whole queue";
-    var n = d.kind === "pr" && num(d.pr) ? "PR #" + num(d.pr) : (num(d.issue) ? "#" + num(d.issue) : "Step " + pad(d.order));
+    var n = d.kind === "pr" && num(d.pr) ? "PR #" + num(d.pr) : (num(d.issue) ? "#" + num(d.issue) : stepId);
     return n + " " + str(d.title);
   }
   function buildAsk(stepId, kind) {
@@ -655,7 +654,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       numInput = document.createElement("input");
       numInput.type = "text"; numInput.inputMode = "numeric"; numInput.id = "num-" + id;
       numInput.placeholder = "number"; numInput.autocomplete = "off";
-      numInput.setAttribute("aria-label", (kind === "pr" ? "PR" : "Issue") + " number for step " + pad(d.order));
+      numInput.setAttribute("aria-label", (kind === "pr" ? "PR" : "Issue") + " number for " + id);
       numInput.addEventListener("change", function () {
         var raw = numInput.value.trim().replace(/^#/, "");
         var n = raw === "" ? null : num(raw);
@@ -669,8 +668,8 @@ table.diff tr.ctx td.code::before { content: " "; }
     if (kind !== "comment") {
       var fable = el("span", "fable");
       fableN = el("b", null, "0"); fableN.setAttribute("aria-live", "polite");
-      var minus = el("button", "btn step", "−"); minus.type = "button"; minus.setAttribute("aria-label", "One fewer Fable review for step " + pad(d.order));
-      var plus = el("button", "btn step", "+"); plus.type = "button"; plus.setAttribute("aria-label", "One more Fable review for step " + pad(d.order));
+      var minus = el("button", "btn step", "−"); minus.type = "button"; minus.setAttribute("aria-label", "One fewer Fable review for " + id);
+      var plus = el("button", "btn step", "+"); plus.type = "button"; plus.setAttribute("aria-label", "One more Fable review for " + id);
       var bump = function (delta) {
         var cur = Number(data[id] && data[id].fableReviews) || 0, next = Math.max(0, cur + delta);
         if (next === cur) return;
@@ -776,7 +775,8 @@ table.diff tr.ctx td.code::before { content: " "; }
 
   function fill(id, d) {
     var r = rows[id]; if (!r || !d) return;
-    r.num.textContent = pad(d.order);
+    // A step is named by its id, shown as is: never by its position (order only sorts).
+    r.num.textContent = id;
     r.issue.textContent = "";
     var issueN = num(d.issue);
     if (issueN) r.issue.append(hasRepo() ? link(gh() + "/issues/" + issueN, "#" + issueN) : document.createTextNode("#" + issueN));
@@ -937,7 +937,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       var msg = "";
       if (d.needsPrOf && data[d.needsPrOf] && !num(data[d.needsPrOf].pr)) {
         var dep = data[d.needsPrOf];
-        msg = "Waiting for the PR number of step " + pad(dep.order) + (num(dep.issue) ? " (#" + num(dep.issue) + ")" : "");
+        msg = "Waiting for the PR number of " + d.needsPrOf + (num(dep.issue) ? " (#" + num(dep.issue) + ")" : "");
       }
       r.gate.textContent = msg;
       r.gate.hidden = !msg;
