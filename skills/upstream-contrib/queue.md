@@ -202,7 +202,9 @@ as `capabilities`; then derive the profile (`profile.md`) and write
 `meta/profile`, `meta/queue` (with `name` and `title`) and the steps in one
 `batch`.
 Check once: `ArtifactData list` of `steps`, and the same with `as_level:
-"view"` returns the rows but a write with it is refused.
+"view"` returns the rows, but a write with `as_level: "interact"` is
+refused (one at `"view"` never reaches the rules: the tool refuses it
+before sending).
 
 Upgrade (a queue published from an older page, titled "<Project> PR
 queue", the old name, or without a name): read it first, name it (above)
