@@ -14,3 +14,6 @@
 # Skills kept local, not tracked.
 skills/caml/
 skills/opam-publish/
+
+# Python bytecode written when skill scripts run.
+__pycache__/
