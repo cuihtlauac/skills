@@ -32,13 +32,11 @@ The page shows it, editable, under "Project profile".
 | `notes` | `[string]`: reminders at the bottom |
 | `syncedAt` | ms timestamp of the last full sync with GitHub |
 
-`steps/sNN` (one per item; ids `s01`, `s02`, … never reused). The page
-labels each row with its id, which stays put when steps are reordered;
-name a step by its id, never by its position.
+`steps/sNN` (one per item; ids `s01`, `s02`, … never reused)
 
 | Field | Meaning |
 | :--- | :--- |
-| `order`, `group` | position (integer, sorts only) and `groups[].id` |
+| `order`, `group` | position (integer) and `groups[].id` |
 | `kind` | `issue` (draft issue), `pr` (branch + PR text), `comment` (issue comment) |
 | `issue` | the issue number: the one fixed (`pr`), commented on (`comment`), or filed (`issue`, once filed) |
 | `title`, `why` | short name; one sentence on why it sits there |
