@@ -29,6 +29,17 @@ projects.
   architecture, and extract facts cited to `<slug>@<commit>:<path>#L<a>-<b>`
   whose quotes are machine-checked against git. Shares the registry and
   facts tree with `ingest-document`.
+- `skills/fpva/` — manual, asset-first vulnerability assessment of a
+  codebase with First Principles Vulnerability Assessment (Kupsch et al.,
+  CCSW 2010): architecture and attack surface, resources and their
+  value, privileges and trust delegation, then component evaluation
+  along the paths to high-value assets. Findings are cited
+  source-to-sink traces checked against git by `ingest-repo`'s checker;
+  no exploit code is written and the target is never built or run. The
+  target is treated as possibly hostile: a quarantine script exports
+  the pinned commit read-only, renames agent-instruction files, defuses
+  symlinks, and flags bidi/invisible Unicode and text addressed to an
+  AI reader.
 - `skills/upstream-contrib/` — contributing bug reports and fixes to a
   project you don't maintain: a PR alone for simple or test-free
   changes, an issue and a fix PR for the rest; tests-then-fix branches
@@ -54,6 +65,7 @@ by an allowlist `.gitignore`.
 ├── README.md
 ├── LICENSE
 └── skills/
+    ├── fpva/
     ├── ingest-document/
     ├── ingest-repo/
     ├── lab-notebook/
