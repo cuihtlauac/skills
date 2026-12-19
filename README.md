@@ -34,12 +34,16 @@ projects.
   CCSW 2010): architecture and attack surface, resources and their
   value, privileges and trust delegation, then component evaluation
   along the paths to high-value assets. Findings are cited
-  source-to-sink traces checked against git by `ingest-repo`'s checker;
-  no exploit code is written and the target is never built or run. The
-  target is treated as possibly hostile: a quarantine script exports
-  the pinned commit read-only, renames agent-instruction files, defuses
-  symlinks, and flags bidi/invisible Unicode and text addressed to an
-  AI reader.
+  source-to-sink traces, reachability included, checked against git by
+  `ingest-repo`'s checker (`--exact --require-source`); no exploit code
+  is written and the target is never built or run. The target is
+  treated as possibly hostile: a quarantine script exports the pinned
+  commit read-only straight from git objects (no `.gitattributes`, no
+  smudge filters), renames agent-instruction and tool-config files
+  (ignore files included), defuses symlinks, and flags bidi/invisible
+  Unicode, homoglyphs, and text addressed to an AI reader in files,
+  paths and commit messages. A read-only subagent definition and an
+  out-of-band disclosure channel keep findings from leaking.
 - `skills/upstream-contrib/` — contributing bug reports and fixes to a
   project you don't maintain: a PR alone for simple or test-free
   changes, an issue and a fix PR for the rest; tests-then-fix branches
