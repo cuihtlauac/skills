@@ -30,6 +30,22 @@ range widened by 3 lines on each side, the whole file, the message or the
 patch. Sources whose slug is not a registered repository (a PDF page, a
 meeting) are counted and skipped. Exit status 1 on any bad reference or
 missing quote.
+
+Quotes are compared after normalisation (case, whitespace, typographic
+quotes); when that fails, they are compared again with every non-word
+character removed, so that quotes split across table cells still match.
+That fallback ignores operators (`==` matches `=`).
+
+--exact      compare quotes after normalisation only, no fallback; use it
+             when operators matter (security traces).
+--require-source
+             every mapping with a `quote` or a `text` must cite a registered
+             repository; a missing, empty or unregistered `source` is a bad
+             reference instead of being skipped. A mapping marked
+             `unverified: true` is exempt and counted as `unverified`.
+
+The checker proves that the cited lines exist and contain the quote
+(within 3 lines), not that they do what the surrounding text claims.
 """
 import argparse
 import os
@@ -47,6 +63,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--sources", required=True)
 ap.add_argument("--repos-dir", default="repos")
 ap.add_argument("--history-dir", default="extracted/repos/{slug}/history")
+ap.add_argument("--exact", action="store_true")
+ap.add_argument("--require-source", action="store_true")
 ap.add_argument("yaml", nargs="+")
 a = ap.parse_args()
 
@@ -107,7 +125,7 @@ SRC = re.compile(r"^\s*([\w.-]+)@([0-9a-fA-F]{7,40})"
                  r"(?::(\S+?)(?:#L(\d+)(?:-L?(\d+))?)?)?"
                  r"(?:\s+(msg|diff))?\s*$")
 HIST = re.compile(r"^\s*([\w.-]+)\s+history:(\S+\.csv)\s*$")
-stats = dict(facts=0, other_sources=0, quotes=0, bad_ref=0, quote_missing=0)
+stats = dict(facts=0, other_sources=0, unverified=0, quotes=0, bad_ref=0, quote_missing=0)
 problems = []
 
 
@@ -115,6 +133,8 @@ def found(q, text):
     hay = norm(text)
     hay_flat = re.sub(r"[\W_]", "", hay)
     pieces = [p for p in split_ellipsis(norm(q).strip('"').rstrip(".… ")) if len(p) > 3]
+    if a.exact:
+        return all(p in hay for p in pieces)
     return all(p in hay or flat(p) in hay_flat for p in pieces)
 
 
@@ -123,7 +143,13 @@ def check(node, where):
     src = str(node.get("source", ""))
     slug = re.match(r"\s*([\w.-]+)", src)
     if not slug or slug.group(1) not in repos:
-        stats["other_sources"] += 1
+        if not a.require_source:
+            stats["other_sources"] += 1
+        elif node.get("unverified") is True:
+            stats["unverified"] += 1
+        else:
+            stats["bad_ref"] += 1
+            problems.append(f"{where}: no registered repository citation (source {src!r})")
         return
     h = HIST.match(src)
     if h:
@@ -174,7 +200,7 @@ def check(node, where):
 
 def walk(node, where):
     if isinstance(node, dict):
-        if "source" in node or "quote" in node:
+        if "source" in node or "quote" in node or (a.require_source and "text" in node):
             check(node, where)
         for k, v in node.items():
             walk(v, f"{where}.{k}")
