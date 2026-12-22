@@ -3,16 +3,22 @@
 Never use grokopedia as a source.
 
 When the Web tool and `curl`/`wget` all fail to download a page or
-file (JS-rendered content, bot blocking, etc.), fall back to
-`google-chrome --headless` to fetch it, e.g.:
+file (JS-rendered content, bot blocking, etc.), fall back to a
+headless browser to fetch it. Use whichever of `google-chrome` (my
+Ubuntu machines) or `chromium` (Debian, ChromeOS Linux container) is
+installed; if neither is, tell me rather than installing one. E.g.:
 
-    google-chrome --headless --disable-gpu --dump-dom <url>            # rendered HTML
-    google-chrome --headless --disable-gpu --print-to-pdf=out.pdf <url>  # save as PDF
+    browser=$(command -v google-chrome || command -v chromium)
+    "$browser" --headless --disable-gpu --dump-dom <url>            # rendered HTML
+    "$browser" --headless --disable-gpu --print-to-pdf=out.pdf <url>  # save as PDF
 
 ## Clipboard
 
 When proposing text for me to copy to the clipboard, display it as
-usual, but also pipe it to `wl-copy` and tell me you have done so.
+usual, but also pipe it to the clipboard and tell me you have done so.
+Use `wl-copy` if it is installed, otherwise
+`xclip -selection clipboard >/dev/null 2>&1` (without the redirection,
+xclip keeps the shell call hanging). If neither works, say so.
 
 ## OCaml
 
