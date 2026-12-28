@@ -3,10 +3,11 @@
 A private artifact ("<Project> contrib queue · <Name>") whose database is
 the shared state of the contribution work on one upstream project: the
 project profile, and one row per step, grouped and ordered, each with its
-checks, PR/issue number, draft text the user edits in place, the branch's
-commits and diff, its GitHub status, and requests the user sends from the
-page to a Claude session. Every machine and every session reads and writes
-the same database; nothing about the queue lives in local files.
+checks, its issue and change numbers (or Message-IDs), draft text the user
+edits in place, the branch's commits and diff, its status upstream, and
+requests the user sends from the page to a Claude session. Every machine
+and every session reads and writes the same database; nothing about the
+queue lives in local files.
 
 A project usually has one queue, but the user may start a fresh one beside
 it. Each queue has a name, picked at random among tributaries (rivers that
@@ -18,39 +19,44 @@ Moselle queue". The name never changes once given.
 Three collections. Field names are what `queue.html` reads; keep them.
 
 `meta/profile` (one document): the project profile; fields in `profile.md`.
-The page shows it, editable, under "Project profile".
+The page shows it, editable, under "Project profile". Its `forge` field
+(`forges.md`) tells the page what upstream calls things and where they
+link; without it the page assumes GitHub.
 
 `meta/queue` (one document)
 
 | Field | Meaning |
 | :--- | :--- |
+| `schema` | `2`: the data model in this file. Missing or lower: the queue needs the upgrade below |
 | `name` | the queue's name, a tributary ("Moselle"); also at the end of the artifact's title |
 | `title`, `eyebrow`, `lede` | page heading ("<Project> contrib queue · <Name>"), small line above it, one-sentence summary |
-| `repo`, `fork`, `base` | upstream `Owner/repo`, the user's fork, the main branch (as in the profile) |
-| `groups` | `[{id, title, note}]` in display order, e.g. `prep` (issue comments), `batch1`, `batch2` |
+| `repo`, `fork`, `base` | upstream repository, the user's remote, the main branch (as in the profile) |
+| `groups` | `[{id, title, note, repo?}]` in display order, e.g. `prep` (issue comments), `batch1`, `batch2`; `repo` when the group's steps go to another repository of the same project (fills `{repo}` in the `forge` templates) |
 | `externals` | `[{label, text}]`: dependencies on other people's PRs, shown as a warning band |
 | `notes` | `[string]`: reminders at the bottom |
-| `syncedAt` | ms timestamp of the last full sync with GitHub |
+| `syncedAt` | ms timestamp of the last full sync with upstream |
 
 `steps/sNN` (one per item; see "Identifiers" for how ids are given)
 
 | Field | Meaning |
 | :--- | :--- |
 | `order`, `group` | position (integer, the sort key) and `groups[].id` |
-| `kind` | `issue` (draft issue), `pr` (branch + PR text), `comment` (issue comment) |
-| `issue` | the issue number: the one fixed (`pr`), commented on (`comment`), or filed (`issue`, once filed) |
-| `title`, `why` | short name, without "Issue:"/"PR:" or the GitHub number (the row shows both); one sentence on why it sits there |
-| `branch` | branch name on the fork (`pr` only) |
+| `kind` | `issue` (a draft issue, bug or report), `pr` (a branch and its change: PR, MR, CL or patch series), `comment` (a comment on an issue, or a reply in a mail thread) |
+| `issue` | the issue: the one fixed (`pr`), commented on (`comment`), or filed (`issue`, once filed). A number, or a Message-ID without angle brackets where `forge.issues.id` is `message-id` |
+| `title`, `why` | short name, without "Issue:"/"PR:" or the upstream number (the row shows both); one sentence on why it sits there |
+| `branch` | branch name on the user's remote (`pr` only) |
 | `dependsOn` | free text: "#1201", "the reporter's answer on #1217" |
-| `needsPrOf` | step id whose PR number this one waits for (stacked branch) |
-| `pr` | PR number once filed |
-| `checks` | `pr`: `reviewed`, `filed`, `changelog`, `merged`; `issue`: `reviewed`, `filed`; `comment`: `posted` |
+| `needsPrOf` | step id whose change number this one waits for (stacked branch) |
+| `pr` | the change once filed: a number, or the Message-ID of the series' first message where `forge.changes.id` is `message-id` |
+| `revision` | the change's last revision filed: the round (Tangled, from 0), the patchset (Gerrit), the series version (mail); absent where the forge keeps none |
+| `recipients` | mail only: `{to: [address], cc: [address], inReplyTo?}`, public list and maintainer addresses; the page shows them above the subject |
+| `checks` | `pr`: `manualReview`, `filed`, `changelog`, `merged`; `issue`: `manualReview`, `filed`; `comment`: `posted`. Who ticks each: "Checks", below |
 | `fableReviews` | count of Fable reviews run |
-| `draftTitle`, `draftBody` | the text to file (Markdown); `comment` has no title |
-| `draftNotes` | evidence and reviewer-facing notes, not for GitHub |
+| `draftTitle`, `draftBody` | the text to file, in `forge`'s `markup` (Markdown, or plain text for mail and Gerrit); for Gerrit and a single mailed patch, the commit message's subject and body; `comment` has no title |
+| `draftNotes` | evidence and reviewer-facing notes, not for upstream |
 | `draftEdited` | true once the user edited the draft on the page |
 | `changes` | `{base, head, truncated?, commits:[{sha, subject}], files:[{path, status, add, del, truncated?, hunks:[{header, lines:[[kind, old, new, text]]}]}]}` from `scripts/branch_changes.py`, which drops the hunks of the largest files (`truncated: true`) to keep the step under the store's 256 KiB per document |
-| `gh` | `{state, comments, reviews, updatedAt}` from the last sync: `state` lowercased from gh's `OPEN`/`CLOSED`/`MERGED`; `comments` and `reviews` are counts, not gh's arrays |
+| `upstream` | `{state, comments, reviews, votes?, updatedAt}` from the last sync (`forges.md` says where each comes from): `state` lowercased (`open`, `closed`, `merged`, `abandoned`, a patchwork or Bugzilla state); `comments` and `reviews` are counts; `votes` a short string ("Code-Review +2, Verified +1") |
 
 `requests/<id>` (one per request sent from the page)
 
@@ -63,6 +69,21 @@ The page shows it, editable, under "Project profile".
 | `createdAt`, `takenAt`, `doneAt` | ms timestamps |
 | `takenBy` | the claiming session's short id: the first 8 characters of its session id, which is the last component of its scratchpad path; never a hostname |
 | `reply` | Markdown answer shown under the row |
+
+## Checks
+
+Each box says one thing, and only its owner ticks it:
+
+| Check | Means | Ticked by |
+| :--- | :--- | :--- |
+| `manualReview` | the user has read and approved the text (and the branch) themselves | the user only, on the page, or by telling Claude in so many words ("s04 is reviewed") |
+| `filed`, `posted` | it is upstream (filed, sent, posted) | whoever filed it, at filing; sync, when upstream shows it |
+| `changelog` | the project's changelog entry is in the branch, or the profile says none is needed | Claude, once the entry is pushed |
+| `merged` | upstream merged it | sync |
+
+A Fable review is not a manual review: it bumps `fableReviews` and
+nothing else. A new step starts with every check of its kind present and
+false.
 
 ## Writing to it
 
@@ -96,13 +117,22 @@ user types:
   all string fields of the steps and of `meta/queue`, placeholders
   included; leave `changes` as is. Tell the user the old → new mapping.
 - **A number not known yet** is a placeholder: `#ISSUE_sNN` (the issue that
-  step `sNN` files) or `#PR_sNN` (its PR), including a step's own PR in a
-  proposed CHANGES entry. No other form (`#PR`, `#ISSUE_S06`).
-- **GitHub numbers**: `#N` is the upstream repository only, in every field,
-  notes included: the page links a bare `#N` to it. Anything else is
-  qualified, `owner/repo#N` (`ocaml/ocaml#1925`).
+  step `sNN` files) or `#PR_sNN` (its change, whatever upstream calls it),
+  including a step's own change in a proposed CHANGES entry. No other form
+  (`#PR`, `#ISSUE_S06`). Filing replaces it with the reference in the
+  project's notation (`#12`, `!34`, `PR 12345`, a URL).
+- **Upstream references** follow the profile's `forge`: `#N` (and `!N`
+  where `forge` gives `!` to changes) is the upstream repository only, in
+  every field, notes included, and the page links it there. In a step of
+  a group with its own `repo`, it is that repository. Anything else is
+  qualified (`ocaml/ocaml#1925`) or a URL.
+- **Message-IDs** (mail) are stored without angle brackets, in `issue`,
+  `pr` and `recipients.inReplyTo`.
 
 ## Branches across machines
+
+`fork` is the user's remote: a fork on the forge, or for Gerrit and mail
+a repository the user owns (`forges.md`).
 
 - Before working on a branch: `git fetch fork`, compare `fork/<branch>` with
   the step's `changes.head`. If they differ, another machine pushed: start
@@ -115,23 +145,27 @@ user types:
   refused push means someone else pushed: fetch, look, merge their work.
 - After every push: `branch_changes.py`, write `changes`, and update the
   draft if the commit messages changed.
-- Stacks: when a base PR moves, rebase the stacked branches in stack order,
-  each onto the new head of the one below, then refresh each `changes`.
+- Stacks: when a base change moves, rebase the stacked branches in stack
+  order, each onto the new head of the one below, then refresh each
+  `changes`.
+- Pushing to `fork` revises nothing upstream on Gerrit, Tangled or mail:
+  a new patchset, round or version is filed like the first one, on the
+  user's word (SKILL.md, Filing).
 
 ## Sync
 
-At session start (and on a `sync` request):
-1. For each `pr` step with a number: `gh pr view N -R <repo>
-   --json state,mergedAt,headRefOid,comments,reviews,updatedAt`. Write `gh`;
-   tick `merged` when merged; flag a `headRefOid` different from
-   `changes.head` (someone pushed outside the queue).
-2. For each step with an `issue`: `gh api
-   repos/<repo>/issues/N` and its comments; note new maintainer
-   comments.
-3. For each `dependsOn` naming a PR: its head; a change means stacked
+At session start (and on a `sync` request), with the read commands of the
+profile's `channels` section (`forges.md` for where to start):
+1. For each `pr` step with a `pr`: its state, comments, reviews or votes,
+   and head. Write `upstream`; tick `merged` when merged; flag a head
+   different from `changes.head` (someone pushed outside the queue) and,
+   where revisions are numbered, a `revision` the queue doesn't know.
+2. For each step with an `issue`: its state and comments; note new
+   maintainer comments.
+3. For each `dependsOn` naming a change: its head; a change means stacked
    branches need a rebase.
-4. Steps filed on GitHub but unticked here, or ticked but not on GitHub:
-   report, then fix the queue to match GitHub.
+4. Steps filed upstream but unticked here, or ticked but not upstream:
+   report, then fix the queue to match upstream.
 5. Set `meta/queue.syncedAt`. Report what changed in a few lines: new
    reviews and comments first, they are what the user acts on.
 
@@ -166,11 +200,14 @@ makes that safe:
    paragraph and sentence (the preview says "Paragraph P · sentence S of
    N" on hover). Paragraphs are the rendered blocks that hold text, in
    reading order: paragraphs (a blockquote's too), headings, list items,
-   code blocks, table cells; a code block has no sentences. Sentences
-   follow Unicode sentence breaks (`Intl.Segmenter`: a full stop before a
-   lowercase word does not end one, "e.g. Fixes" does), and a line break
-   also ends one. Quote the sentence back in the reply, so a miscount
-   shows.
+   code blocks, table cells; a code block has no sentences. In plain text
+   (`markup: "text"`), paragraphs are the blocks between blank lines.
+   Sentences follow Unicode sentence breaks (`Intl.Segmenter`: a full
+   stop before a lowercase word does not end one, "e.g. Fixes" does; a
+   break with no space after it, as in `!34`, does not either). In
+   Markdown a line break also ends one; in plain text it does not, since
+   lines there are wrapped by hand. Quote the sentence back in the reply,
+   so a miscount shows.
 3. **Reply.** Update `{status, reply, doneAt}`: what was done, the SHAs
    pushed, the decisions waiting for the user, in a few lines of Markdown.
    Say the same in the terminal.
@@ -182,13 +219,13 @@ Actions:
 
 | Action | For | Does |
 | :--- | :--- | :--- |
-| `review` | pr, issue, comment | run a Fable review (`review-brief.md`), reply with its list |
+| `review` | pr, issue, comment | run a Fable review (`review-brief.md`), reply with its list; never tick `manualReview` |
 | `apply` | pr, issue | apply the review items named in `text` ("1 to 5"), push, refresh |
 | `reword` | pr, issue, comment | rewrite as `text` says: commit messages and the draft for a PR, then push |
 | `rebase` | pr | rebase on its base (the main branch, `base`, or the PR below) and push |
 | `sync` | queue, any step | the sync above, for the queue or that step |
-| `file` | pr, issue | file it on GitHub (Filing, in SKILL.md) |
-| `post` | comment | post it on GitHub |
+| `file` | pr, issue | file it upstream (Filing, in SKILL.md) |
+| `post` | comment | post or send it upstream (Filing, in SKILL.md) |
 | `ask` | any | answer the question in the reply; change nothing |
 
 **Outward actions** (`file`, `post`, and any push to the fork) act in the
@@ -196,7 +233,8 @@ user's name. Do them from a page request only when the request arrived live
 in this turn (the user confirmed the platform's dialog) and the artifact is
 not shared with anyone who can edit it (the queue is private by default).
 An outward action picked up from the database at session start waits for a
-yes in the terminal.
+yes in the terminal. Mail addressed only to people, with no public list,
+is never sent from a page request (SKILL.md, Filing).
 
 The page also takes plain comments. When working on the queue, start a
 watch (`ArtifactComments` `action: "watch"`) so comments sent to Claude
@@ -222,23 +260,44 @@ a one-sentence `description`, and
  "room": {}}
 ```
 
-as `capabilities`; then derive the profile (`profile.md`) and write
-`meta/profile`, `meta/queue` (with `name` and `title`) and the steps in one
-`batch`.
+as `capabilities`; then derive the profile (`profile.md`, `forge` and
+`channels` included) and write `meta/profile`, `meta/queue` (with `name`,
+`title` and `schema: 2`) and the steps in one `batch`.
 Check once: `ArtifactData list` of `steps`, and the same with `as_level:
 "view"` returns the rows, but a write with `as_level: "interact"` is
 refused (one at `"view"` never reaches the rules: the tool refuses it
 before sending).
 
-Upgrade (a queue published from an older page, titled "<Project> PR
-queue", the old name, or without a name): read it first, name it (above)
-unless `meta/queue.name` is set, publish `queue.html` (its `<title>` set
-to "<Project> contrib queue · <Name>") to its `url` with the capabilities
-above, then write `meta/queue` from what the old page had hard-coded
-(groups, externals, notes), with `name`, and `meta/profile` if missing. A
-`meta/queue.title` that differs from "<Project> contrib queue · <Name>"
-(it says "PR queue", or lacks the name) overrides the page's heading: set
-it to that. Steps keep their fields.
+Upgrade: a queue whose `meta/queue.schema` is missing or below 2 was
+published from an older page (titled "<Project> PR queue", the old name,
+or without a name, or reading `gh` and `reviewed`). Do all of it in one
+session, before any other write to that queue:
+1. Read it first: `meta/profile`, `meta/queue`, every step.
+2. Name it (above) unless `meta/queue.name` is set.
+3. Ask the user about `manualReview`. Sessions run on the old page ticked
+   `checks.reviewed` (labelled "Manual review") after Fable reviews, so a
+   tick there proves nothing. List the steps that have it, with their
+   `fableReviews`, and ask which ones the user reviewed themselves.
+   Without an answer, leave them all unticked.
+4. Derive `forge` and `channels` (`profile.md`) if the profile lacks them.
+   Move what the old queue said about its channel into them. That might
+   be a note such as "these repositories are on tangled.org, not GitHub",
+   a `routing` line on who sends mail, or a URL in `repo`.
+5. Publish `queue.html` (its `<title>` set to "<Project> contrib queue ·
+   <Name>") to its `url` with the capabilities above.
+6. In one pinned `batch` (at most 50 writes; split across steps if
+   more): in every step, set `checks.manualReview` from
+   the answer and delete `checks.reviewed`; rename `gh` to `upstream`
+   (`{"__delete__": true}` on `gh`). Also write `meta/profile` (`forge`,
+   `channels`, and the other sections if missing) and `meta/queue`. The
+   queue document gets `name`, `schema: 2`, and anything the old page had
+   hard-coded (groups, externals, notes). Make `notes` an array of
+   strings, not one string. Set a `title` that differs from "<Project>
+   contrib queue · <Name>" (it says "PR queue", or lacks the name) to
+   that, since it overrides the page's heading. Steps keep their other
+   fields.
+7. Tell the user what changed: the name if new, the boxes unticked, the
+   channel recorded.
 
 Batches of work are groups in a queue. When every step of a group is merged
 or closed, say so and let the user decide whether to delete those steps;
