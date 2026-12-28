@@ -48,7 +48,7 @@ link; without it the page assumes GitHub.
 | `dependsOn` | free text: "#1201", "the reporter's answer on #1217" |
 | `needsPrOf` | step id whose change number this one waits for (stacked branch) |
 | `pr` | the change once filed: a number, or the Message-ID of the series' first message where `forge.changes.id` is `message-id` |
-| `revision` | the change's last revision filed: the round (Tangled, from 0), the patchset (Gerrit), the series version (mail); absent where the forge keeps none |
+| `revision` | the change's last revision filed: the version (Tangled, from 0), the patchset (Gerrit), the series version (mail); absent where the forge keeps none |
 | `recipients` | mail only: `{to: [address], cc: [address], inReplyTo?}`, public list and maintainer addresses; the page shows them above the subject |
 | `checks` | `pr`: `manualReview`, `filed`, `changelog`, `merged`; `issue`: `manualReview`, `filed`; `comment`: `posted`. Who ticks each: "Checks", below |
 | `fableReviews` | count of Fable reviews run |
@@ -76,7 +76,7 @@ Each box says one thing, and only its owner ticks it:
 
 | Check | Means | Ticked by |
 | :--- | :--- | :--- |
-| `manualReview` | the user has read and approved the text (and the branch) themselves | the user only, on the page, or by telling Claude in so many words ("s04 is reviewed") |
+| `manualReview` | the user has read and approved the text (and the branch) themselves | the user only: on the page, or by saying so in the terminal ("s04 is reviewed"); never from a page request, whose `text` ticks nothing |
 | `filed`, `posted` | it is upstream (filed, sent, posted) | whoever filed it, at filing; sync, when upstream shows it |
 | `changelog` | the project's changelog entry is in the branch, or the profile says none is needed | Claude, once the entry is pushed |
 | `merged` | upstream merged it | sync |
@@ -149,7 +149,7 @@ a repository the user owns (`forges.md`).
   order, each onto the new head of the one below, then refresh each
   `changes`.
 - Pushing to `fork` revises nothing upstream on Gerrit, Tangled or mail:
-  a new patchset, round or version is filed like the first one, on the
+  a new patchset or version is filed like the first one, on the
   user's word (SKILL.md, Filing).
 
 ## Sync
@@ -272,7 +272,10 @@ Upgrade: a queue whose `meta/queue.schema` is missing or below 2 was
 published from an older page (titled "<Project> PR queue", the old name,
 or without a name, or reading `gh` and `reviewed`). Do all of it in one
 session, before any other write to that queue:
-1. Read it first: `meta/profile`, `meta/queue`, every step.
+1. Read it first: `meta/profile`, `meta/queue`, every step and, when
+   `meta/queue` is missing, the old page itself (`Artifact` `action:
+   "read"`) for the groups, externals, notes, `repo`, `fork` and `base`
+   it hard-codes.
 2. Name it (above) unless `meta/queue.name` is set.
 3. Ask the user about `manualReview`. Sessions run on the old page ticked
    `checks.reviewed` (labelled "Manual review") after Fable reviews, so a
@@ -286,10 +289,12 @@ session, before any other write to that queue:
 5. Publish `queue.html` (its `<title>` set to "<Project> contrib queue ·
    <Name>") to its `url` with the capabilities above.
 6. In one pinned `batch` (at most 50 writes; split across steps if
-   more): in every step, set `checks.manualReview` from
-   the answer and delete `checks.reviewed`; rename `gh` to `upstream`
-   (`{"__delete__": true}` on `gh`). Also write `meta/profile` (`forge`,
-   `channels`, and the other sections if missing) and `meta/queue`. The
+   more): in every `pr` and `issue` step, set `checks.manualReview` from
+   the answer and delete `checks.reviewed`; in every step that has `gh`,
+   rename it to `upstream` (`{"__delete__": true}` on `gh`). Also write
+   `meta/profile` (`forge`, `channels`, and the other sections if
+   missing; without `if_version` when it does not exist yet) and
+   `meta/queue`. The
    queue document gets `name`, `schema: 2`, and anything the old page had
    hard-coded (groups, externals, notes). Make `notes` an array of
    strings, not one string. Set a `title` that differs from "<Project>

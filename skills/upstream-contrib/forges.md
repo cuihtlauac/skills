@@ -77,7 +77,7 @@ remote the user can push to, named `fork`:
 | `id` | `number`, or `message-id` for mail: the step's `issue` or `pr` then holds the Message-ID, without angle brackets |
 | `markup` | `markdown`, or `text` for plain text (mail, Gerrit commit messages): the page's preview shows it as written |
 | `bodyLabel` | what the draft body is: "Description", "Commit message", "Cover letter", "Message" |
-| `revision` | `changes` only: the word for one revision of a change ("round", "patchset", "v"), shown with the step's `revision`; empty when the forge keeps none |
+| `revision` | `changes` only: the word for one revision of a change ("version", "patchset", "v"), shown with the step's `revision`; empty when the forge keeps none |
 | `url`, `newUrl`, `commentUrl`, `diffUrl`, `compareUrl` | https templates: an item, a new item, the comment box, a change's diff, the branch compared with the base. Empty: no link |
 | `fork.branchUrl`, `fork.commitUrl` | a branch and a commit on the user's remote |
 
@@ -116,8 +116,9 @@ GitHub's from `repo` and `fork`.
   <repo> --all --search …`.
 - Read and sync: `glab mr view N -R <repo> -F json` gives `state`
   (`opened`, `closed`, `merged`, `locked`), `user_notes_count`, `sha` (the
-  head) and `updated_at`. `glab issue view N -R <repo> -F json` gives the
-  same for an issue. Record `opened` as `open`. Approvals: `glab api
+  head) and `updated_at`. `glab issue view N -R <repo> -F json` gives
+  `state`, `user_notes_count` and `updated_at` for an issue. Record
+  `opened` as `open`. Approvals: `glab api
   projects/<repo, URL-encoded>/merge_requests/N/approvals`.
 - Revise: push to the branch; GitLab keeps each push as a version.
 
@@ -125,12 +126,19 @@ GitHub's from `repo` and `fork`.
 
 - Forge: `url` `https://<host>/{repo}/issues/{n}` and
   `…/pulls/{n}`; `diffUrl` `…/pulls/{n}/files`; `compareUrl`
-  `https://<host>/{repo}/compare/{base}...<user>:{branch}` (*check* the
-  cross-fork form on the instance). `#N` is shared by issues and pulls.
-- File: the `tea` CLI. *Check* the flags: `tea issues create --repo <repo>
-  --title … --description …`; `tea pulls create --repo <repo> --head
-  <user>:<branch> --base <base> --title … --description …`; `tea comment N
-  …`. Or the web form (Filing, in SKILL.md).
+  `https://<host>/{repo}/compare/{base}...<user>:{branch}` (*check* in a
+  browser: Codeberg answers scripts with a decoy page, and the API's
+  compare endpoint fails on forks; Gitea also accepts
+  `<user>/<repo>:{branch}`). `#N` is shared by issues and pulls.
+- File: the `gt` CLI (`https://gitea.com/gitea/cli`, which replaces the
+  archived `tea`): `gt auth login --host https://<host>`, then `gt issue`,
+  `gt pr`, `gt issue comment`, `gt pr comment`, with `-R <repo>` (*check*
+  the create flags with `gt issue create --help`). `tea` still works:
+  `tea login add` (it prompts for the URL and a token), then `tea issues
+  create --repo <repo> --title … --description …`; `tea pulls create
+  --repo <repo> --head <user>:<branch> --base <base> --title …
+  --description …`; `tea comment --repo <repo> <n> <text>`. Or the web
+  form (Filing, in SKILL.md).
 - Read and sync, no login needed for a public repository: `curl -s
   https://<host>/api/v1/repos/<repo>/pulls/N` gives `state` (`open`,
   `closed`), `merged`, `comments`, `head.sha` and `updated_at`. Issues:
@@ -141,28 +149,38 @@ GitHub's from `repo` and `fork`.
 
 - Repositories are `https://tangled.org/<owner>/<repo>`, where the owner
   is an AT Protocol handle or domain (`gazagnaire.org`, `alice.tngl.sh`).
-  Issues are under `…/issues/{n}` and pulls under `…/pulls/{n}`. Round
-  `r` of a pull is `…/pulls/{n}/{r}`. New pull from a branch:
+  Issues are under `…/issues/{n}` and pulls under `…/pulls/{n}`.
+  Version `r` of a pull is `…/pulls/{n}/{r}` (from 0; `…/pulls/{n}/latest`
+  is the last one). New pull from a branch (*check* the parameters):
   `…/pulls/new?source=branch&sourceBranch={branch}&targetBranch={base}`.
-- Forge: `changes.revision` is `round`. Whether issues and pulls share a
-  number space, and how texts refer to them, are not documented: read
-  the project's existing issues and pulls, and record the answer.
+- Forge: `changes.revision` is `version`. Issues and pulls share one
+  number space (`/issues/{n}` and `/pulls/{n}` redirect to whichever `n`
+  is). How texts refer to them is not documented: read the project's
+  existing issues and pulls, and record it.
 - File: the `tangled` CLI (`https://cli.tangled.org`; `tangled auth login
-  <handle>`, `tangled auth setup-git`). Documented commands are `tangled
-  issue create --title … --label …` and `tangled pull create --fill`
-  (current branch to the default branch). *Check* the body, repository,
-  fork-source and comment flags with `tangled issue --help` and `tangled
-  pull --help`. The user needs an AT Protocol account.
+  <handle>`, then `tangled auth setup-git`). `-R <owner/repo>` names the
+  repository on every command. `tangled issue create -R <owner/repo>
+  --title … --body -` (body on stdin); `tangled pull create -R
+  <owner/repo> --from <branch> --to <base> --title … --body -` (run in the
+  clone; `--fill` takes both from the last commit); `tangled comment
+  create -R <owner/repo> <n> --body -`. The user needs an AT Protocol
+  account.
 - Pulls can come from a branch, a fork or a pasted patch. Which of these
   a repository accepts depends on its knot, the server hosting it.
-- Revise: a pull is a series of immutable rounds. Pushing to the branch
-  changes nothing reviewers see; the user resubmits, which makes a new
-  round. Record its number in the step's `revision`.
-- Read and sync: the read API is XRPC at `https://api.tangled.org/xrpc/`.
-  `org.tangled.repo.listPulls` takes `status` = open, closed or
-  completed; `org.tangled.repo.listIssues` takes `state`;
-  `org.tangled.feed.countComments` counts comments. *Check* whether they
-  need a login.
+- Revise: a pull is a series of immutable versions, numbered from 0.
+  Pushing to the branch changes nothing reviewers see; `tangled pull
+  resubmit <n> --after <revision>` submits the pushed head as the next
+  version (`--after` refuses if upstream is already past the version the
+  queue knows). It is filed like the first version, on the user's word
+  (SKILL.md, Filing). Record the new number in `revision`.
+- Read and sync: `tangled pull view <n> -R <owner/repo> -T json -c` and
+  `tangled issue view <n> -R <owner/repo> -T json -c` (*check* the JSON's
+  field names on the project, and whether they need a login). The XRPC
+  read API at `https://api.tangled.org/xrpc/` keys
+  `org.tangled.repo.listPulls` and `listIssues` on a `subject` DID, not a
+  repository, and `org.tangled.feed.countComments` on an
+  `org.tangled.track.ticket` or `org.tangled.review.patch` AT URI: use
+  the CLI.
 
 ## Gerrit
 
@@ -235,13 +253,15 @@ GitHub's from `repo` and `fork`.
   Otherwise find the message on the archive. A `Message-ID` that ends in
   the machine's hostname is a leak (`redact-publish`): send with
   `--from` set to the user's address, whose domain git uses.
-- Search: the archive (`https://lore.kernel.org/<list>/?q=…`).
-- Read and sync: lore's thread feed `curl -sL
+- Search: the archive (`https://lore.kernel.org/<list>/?q=…`), fetched
+  with `-A Mozilla/5.0`: lore returns 403 to curl's own agent.
+- Read and sync: lore's thread feed `curl -sLA Mozilla/5.0
   https://lore.kernel.org/all/<id>/t.atom` lists the messages (count its
   `<entry>` elements). A patchwork instance gives a patch's state:
-  `curl -s 'https://<patchwork>/api/patches/?msgid=<id>'` returns `new`,
-  `under-review`, `accepted`, `changes-requested`, `rejected` or
-  `superseded`. A patch is merged when its commit is on the main branch
+  `curl -s 'https://<patchwork>/api/patches/?msgid=<id>'` returns its
+  `state`, one of the instance's own (`new`, `under-review`, `accepted`,
+  `changes-requested`, `rejected`, `superseded`, `rfc`, …): record it as
+  is. A patch is merged when its commit is on the main branch
   (`git log origin/<base> --grep=<subject>`, or a `Link:` trailer naming
   its Message-ID).
 
@@ -250,7 +270,9 @@ GitHub's from `repo` and `fork`.
 - Patches go by mail to a lists.sr.ht list (see Mail).
 - Tickets live at `https://todo.sr.ht/~<user>/<tracker>/{n}` and are
   numbered `#N`. File them on the web, by mail to the tracker's address,
-  or with `hut todo ticket create` (*check* its flags).
+  or with `hut todo -t ~<user>/<tracker> ticket create --stdin < file`, the
+  file's first line being the subject and the rest the body. By mail:
+  `~<user>/<tracker>@todo.sr.ht`.
 
 ## Bugzilla
 

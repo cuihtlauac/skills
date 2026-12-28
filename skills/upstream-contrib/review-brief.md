@@ -8,12 +8,12 @@ session, which shows the list to the user and applies what the user picks.
 The reviewer takes on the maintainers' profile: paste the profile's
 `reviewers` section as its persona, and its `policies`, `style`, `build`
 and `channels` sections where the brief says so. Fill `<change word>`,
-`<issue word>` and `<channel>` from the profile's `forge` ("merge request",
-"GitLab"; "patch series", "linux-mm"). Paste them; don't summarise. The reviewer
-has no access to the queue, so save the step document to the scratchpad
-first (`ArtifactData get` with `out_dir`) and pass that file. Give paths
-that exist on this machine. After the report, bump the step's
-`fableReviews`.
+`<issue word>` and `<channel>` from the profile's `forge` ("merge
+request", "GitLab"; "patch series", "linux-mm"). Paste them; don't
+summarise. The reviewer has no access to the queue, so save the step
+document to the scratchpad first (`ArtifactData get` with `out_dir`) and
+pass that file. Give paths that exist on this machine. After the report,
+bump the step's `fableReviews`.
 
 ## Branch review
 

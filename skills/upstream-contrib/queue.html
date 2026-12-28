@@ -91,8 +91,8 @@ h2 { font-family: var(--font-display); font-weight: 600; font-size: 21px; margin
 .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); }
 .meta code { font-family: var(--font-mono); font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
 .meta a.branch code { color: var(--accent); }
-.gh-state { font-variant-numeric: tabular-nums; }
-.gh-state b { font-weight: 600; color: var(--ink); }
+.up-state { font-variant-numeric: tabular-nums; }
+.up-state b { font-weight: 600; color: var(--ink); }
 .why { margin: 0; font-size: 14px; max-width: 70ch; }
 .why:empty { display: none; }
 .gate { font-size: 13px; color: var(--warn); background: var(--warn-soft); border-radius: 4px; padding: 3px 8px; align-self: flex-start; margin: 0; }
@@ -140,6 +140,7 @@ textarea.short { min-height: 4em; max-height: 16em; font-family: var(--font-body
 .save-state.err { color: var(--warn); }
 .md-view p.plain { font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pr:has(input.wide) { max-width: 100%; min-width: 0; }
+.pr > span { white-space: nowrap; }
 .pr input.wide { width: 18em; max-width: 100%; min-width: 0; flex: 1 1 auto; box-sizing: border-box; }
 .rcpt { display: flex; flex-direction: column; gap: 2px; }
 .rcpt b { color: var(--ink); font-weight: 600; }
@@ -252,6 +253,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     <p class="eyebrow" id="eyebrow"></p>
     <h1 id="heading">Contrib queue</h1>
     <p class="lede" id="lede"></p>
+    <p class="gate" id="upgrade" hidden></p>
     <div class="summary" id="summary" aria-live="polite"></div>
     <div class="meter" aria-hidden="true"><i id="meter"></i></div>
     <p class="session" id="session"><span class="dot" aria-hidden="true"></span><span id="session-text">Checking whether a Claude session can take requests…</span></p>
@@ -281,7 +283,7 @@ table.diff tr.ctx td.code::before { content: " "; }
 (function () {
   "use strict";
   var REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-  var SAFE_PATH = /^[A-Za-z0-9_.~@+-]+(?:\/[A-Za-z0-9_.~@+-]+)*$/;
+  var SAFE_PATH = /^(?!.*\.\.)[A-Za-z0-9_.~@+-]+(?:\/[A-Za-z0-9_.~@+-]+)*$/;
   var cfg = { repo: "", fork: "", base: "main" };
   var profile = {}, queueMeta = {};
 
@@ -347,6 +349,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     return v;
   }
   function withN(vars, n) { var v = {}; Object.keys(vars).forEach(function (k) { v[k] = vars[k]; }); v.n = n; return v; }
+  function withSha(vars, sha) { var v = withN(vars, null); delete v.n; v.sha = sha; return v; }
   // A step's issue or change: a positive integer, or a mail Message-ID (without its angle brackets).
   function parseRef(field, raw) {
     if (raw == null || raw === "") return null;
@@ -429,7 +432,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     if (typeof CSS !== "undefined" && CSS.supports && CSS.supports("field-sizing", "content")) return;
     ta.rows = Math.min(30, Math.max(4, ta.value.split("\n").length + 1));
   }
-  function validBranch(b) { return typeof b === "string" && /^[A-Za-z0-9._\/-]+$/.test(b); }
+  function validBranch(b) { return typeof b === "string" && /^(?!.*\.\.)[A-Za-z0-9._\/-]+$/.test(b); }
   function num(v) { var n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; }
   function nat(v) { if (v === null || v === "" || v === undefined) return null; var n = Number(v); return Number.isInteger(n) && n >= 0 ? n : null; }
   function str(v) { return typeof v === "string" ? v : ""; }
@@ -651,6 +654,9 @@ table.diff tr.ctx td.code::before { content: " "; }
     document.getElementById("eyebrow").textContent = str(m.eyebrow) || (cfg.repo ? cfg.repo + (cfg.fork ? " \u00b7 branches on " + cfg.fork : "") : "");
     document.getElementById("heading").textContent = str(m.title) || ((str(profile.project) ? profile.project + " contrib queue" : "Contrib queue") + (str(m.name) ? " · " + str(m.name) : ""));
     document.getElementById("lede").textContent = str(m.lede);
+    var up = document.getElementById("upgrade"), old = Object.keys(m).length > 0 && !(nat(m.schema) >= 2);
+    up.hidden = !old;
+    up.textContent = old ? "This queue was filled by an older page: ask Claude to upgrade it. Until then the manual-review boxes and the upstream state are blank." : "";
     var ext = document.getElementById("externals"); ext.textContent = "";
     (Array.isArray(m.externals) ? m.externals : []).forEach(function (x) {
       if (!x || !str(x.text)) return;
@@ -682,7 +688,7 @@ table.diff tr.ctx td.code::before { content: " "; }
   // ---- project profile: rendered Markdown, editable per section ----
   var PROFILE_FIELDS = [["policies", "Contributing and AI rules"], ["style", "Style of merged changes and addressed issues"],
     ["reviewers", "Maintainers, and the review agents' persona"], ["build", "Build and test"], ["channels", "Where and how to file"],
-    ["routing", "Issue, PR, or both"]];
+    ["routing", "Issue, change, or both"]];
   var profileParts = {};
   function buildProfile() {
     var sec = document.getElementById("profile");
@@ -910,7 +916,7 @@ table.diff tr.ctx td.code::before { content: " "; }
         head.append(w);
       }
       li.append(head, el("p", "req-text", str(r.text)));
-      if (str(r.reply)) { var box = el("div", "md-view reply"); renderMarkdown(box, r.reply); li.append(box); }
+      if (str(r.reply)) { var box = el("div", "md-view reply"); renderMarkdown(box, r.reply, key === "queue" ? undefined : stepVars(data[key])); li.append(box); }
       ui.list.append(li);
     });
     ui.more.hidden = mine.length <= 3;
@@ -1098,7 +1104,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     if (rev != null && c.revision) r.meta.append(el("span", null, c.revision.length === 1 ? c.revision + rev : cap(c.revision) + " " + rev));
     var up = d.upstream && typeof d.upstream === "object" ? d.upstream : null;
     if (up) {
-      var g = el("span", "gh-state"); g.append(document.createTextNode(c.name + ": "), el("b", null, str(up.state) || "?"));
+      var g = el("span", "up-state"); g.append(document.createTextNode(c.name + ": "), el("b", null, str(up.state) || "?"));
       var nc = Number(up.comments) || 0, rv = Number(up.reviews) || 0;
       if (nc) g.append(document.createTextNode(" · " + nc + (nc === 1 ? " comment" : " comments")));
       if (rv) g.append(document.createTextNode(" · " + rv + (rv === 1 ? " review" : " reviews")));
@@ -1213,7 +1219,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       ch.commits.forEach(function (c) {
         var li = el("li");
         var sha = typeof c.sha === "string" && /^[0-9a-f]{40}$/.test(c.sha) ? c.sha : null;
-        var cu = sha && tpl(forge.fork.commitUrl, { sha: sha });
+        var cu = sha && tpl(forge.fork.commitUrl, withSha(stepVars(d), sha));
         if (sha) li.append(cu ? link(cu, sha.slice(0, 7)) : el("code", null, sha.slice(0, 7)));
         li.append(el("span", null, str(c.subject)));
         ol.append(li);

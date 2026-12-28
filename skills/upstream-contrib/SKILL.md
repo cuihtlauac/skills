@@ -1,6 +1,6 @@
 ---
 name: upstream-contrib
-description: Contribute bug reports and fixes to open-source projects the user does not maintain, through a review loop that ends with filing upstream, wherever it takes contributions (GitHub, GitLab, Forgejo, Tangled, Gerrit, SourceHut, Bugzilla, mailing lists, email). Covers the project profile (where and how it takes issues and changes, its contributing and AI policies, the style of its merged changes and addressed issues, its maintainers' expertise, which reviewers take on), choosing between a change alone and an issue plus fix, drafting in the maintainers' register, fix branches on the user's remote (tests, then fix), Fable reviews, and a "contrib queue" artifact whose database is the state every machine and session shares. Use when the user reports or fixes a bug in someone else's project, or asks to draft, review, reword, file or track an upstream issue, PR, MR, Gerrit change, patch series, mail report or comment, mentions the contrib queue (formerly "PR queue"), or a turn starts with a request from a queue page.
+description: Contribute bug reports and fixes to open-source projects the user does not maintain, through a review loop that ends with filing upstream, wherever it takes contributions (GitHub, GitLab, Forgejo, Tangled, Gerrit, SourceHut, Bugzilla, mailing lists, email). Covers the project profile (where and how it takes issues and changes, its contributing and AI policies, the style of its merged changes and addressed issues, its maintainers' expertise, which reviewers take on), choosing between a change alone and an issue plus fix, drafting in the maintainers' register, fix branches on the user's remote (tests, then fix), Fable reviews, and a "contrib queue" artifact whose database is the state every machine and session shares. Use when the user reports or fixes a bug in someone else's project, or asks to draft, review, reword, file or track an upstream issue, PR, MR, Gerrit change, patch series, mail report or comment, mentions the contrib queue, or a turn starts with a request from a queue page.
 ---
 
 # Contributing upstream
@@ -151,12 +151,11 @@ series), `comment` (a comment on an issue, or a reply in a mail thread).
    Message-ID, tick `filed`; follow-ups (a comment on the issue, a rebase
    of stacked branches) become their own steps.
 10. **After filing**: sync picks up reviews and comments; a maintainer's
-    request becomes a new round of 7–9 on the same branch. Where upstream
-    numbers revisions (a Gerrit patchset, a Tangled round, a mailed v2),
-    each new one is filed like the first, on the user's word, and bumps
-    `revision`. CHANGELOG
-    entries follow the profile, and need the PR number, so they come after
-    filing.
+    request sends the branch through 6–9 again. Where upstream numbers
+    revisions (a Gerrit patchset, a Tangled version, a mailed v2), each
+    new one is filed like the first, on the user's word, and bumps
+    `revision`. CHANGELOG entries follow the profile, and need the PR
+    number, so they come after filing.
 
 A closely related bug found while fixing one is fixed in the same branch,
 with its own test, not pushed off to "its own issue". The PR text then
@@ -197,12 +196,13 @@ confirmed (`queue.md`). Then:
 - Mail addressed only to people, with no public list, is person-to-person
   correspondence in the user's name. Claude prepares it (a draft in the
   user's mailbox through the Gmail connector when there is one, else the
-  text) and the user sends it. Claude sends it only after the user has
-  asked twice, never from a page request.
+  text) and the user sends it. On an explicit request to send it, Claude
+  does not act on that request but asks for a second confirmation, and
+  sends only after it; never from a page request.
 - Write the number (or Message-ID, and `revision` where there is one)
-  back, tick `filed`/`posted`, set `syncedAt`. Then replace this step's
-  placeholder (`#ISSUE_sNN` or `#PR_sNN`) with the reference, in the
-  project's notation, in the other steps (`str_replace`, `replace_all`).
+  back and tick `filed`/`posted`. Then replace this step's placeholder
+  (`#ISSUE_sNN` or `#PR_sNN`) with the reference, in the project's
+  notation, in the other steps (`str_replace`, `replace_all`).
   In a step whose `draftEdited` is true, ask first.
 
 ## The user's defaults
