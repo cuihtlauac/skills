@@ -1,5 +1,5 @@
 <title>Contrib queue</title>
-<meta name="claude:search" content="A filing queue for contributions to an upstream project: its contributing rules, style and maintainers profile, then draft issues, fix branches and issue comments, grouped and ordered. Each row shows the issue, branch, checks for review, filing, changelog and merge, an editable draft with line numbers and a rendered preview that names each sentence's paragraph and place on hover, the commits and diff, its GitHub status, and a box to send a request to Claude and read the answer.">
+<meta name="claude:search" content="A filing queue for contributions to an upstream project: its contributing rules, style and maintainers profile, then draft issues, fix branches and issue comments, grouped and ordered. Each row shows the issue, branch, checks for review, filing, changelog and merge, an editable draft with line numbers and a rendered preview that names each sentence's paragraph and place on hover, the commits and diff, its status upstream (GitHub, GitLab, Forgejo, Gerrit, Tangled, a bug tracker or a mailing list), and a box to send a request to Claude and read the answer.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -91,8 +91,8 @@ h2 { font-family: var(--font-display); font-weight: 600; font-size: 21px; margin
 .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); }
 .meta code { font-family: var(--font-mono); font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
 .meta a.branch code { color: var(--accent); }
-.gh-state { font-variant-numeric: tabular-nums; }
-.gh-state b { font-weight: 600; color: var(--ink); }
+.up-state { font-variant-numeric: tabular-nums; }
+.up-state b { font-weight: 600; color: var(--ink); }
 .why { margin: 0; font-size: 14px; max-width: 70ch; }
 .why:empty { display: none; }
 .gate { font-size: 13px; color: var(--warn); background: var(--warn-soft); border-radius: 4px; padding: 3px 8px; align-self: flex-start; margin: 0; }
@@ -138,6 +138,12 @@ textarea.short { min-height: 4em; max-height: 16em; font-family: var(--font-body
 .sent-tip[hidden] { display: none; }
 .save-state { font-size: 13px; color: var(--muted); }
 .save-state.err { color: var(--warn); }
+.md-view p.plain { font-family: var(--font-mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pr:has(input.wide) { max-width: 100%; min-width: 0; }
+.pr > span { white-space: nowrap; }
+.pr input.wide { width: 18em; max-width: 100%; min-width: 0; flex: 1 1 auto; box-sizing: border-box; }
+.rcpt { display: flex; flex-direction: column; gap: 2px; }
+.rcpt b { color: var(--ink); font-weight: 600; }
 pre.notes-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12.5px;
   line-height: 1.55; background: transparent; border: 1px dashed var(--line); border-radius: 4px; padding: 10px 12px;
   max-height: 28em; overflow: auto; color: var(--muted); }
@@ -228,6 +234,7 @@ table.diff tr.ctx td.code::before { content: " "; }
 .req-text { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 70ch; }
 .req-text:empty { display: none; }
 .linkish { all: unset; cursor: pointer; color: var(--accent); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
+.linkish[hidden] { display: none; }
 .linkish:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .queue-ask { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 16px 14px; }
 .queue-ask > .fold { border-top: 0; margin-top: 0; }
@@ -246,6 +253,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     <p class="eyebrow" id="eyebrow"></p>
     <h1 id="heading">Contrib queue</h1>
     <p class="lede" id="lede"></p>
+    <p class="gate" id="upgrade" hidden></p>
     <div class="summary" id="summary" aria-live="polite"></div>
     <div class="meter" aria-hidden="true"><i id="meter"></i></div>
     <p class="session" id="session"><span class="dot" aria-hidden="true"></span><span id="session-text">Checking whether a Claude session can take requests…</span></p>
@@ -275,21 +283,127 @@ table.diff tr.ctx td.code::before { content: " "; }
 (function () {
   "use strict";
   var REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+  var SAFE_PATH = /^(?!.*\.\.)[A-Za-z0-9_.~@+-]+(?:\/[A-Za-z0-9_.~@+-]+)*$/;
   var cfg = { repo: "", fork: "", base: "main" };
-  function hasRepo() { return REPO_RE.test(cfg.repo); }
   var profile = {}, queueMeta = {};
-  function gh() { return "https://github.com/" + cfg.repo; }
-  function forkUrl() { return "https://github.com/" + cfg.fork; }
+
+  // Where issues and changes go, and how that place names and links them: meta/profile.forge, else GitHub's.
+  // Templates are https URLs with {repo} {base} {branch} {n} {sha} filled in per step.
+  var CHANNEL_KEYS = {
+    issues: ["name", "word", "ref", "id", "markup", "bodyLabel", "url", "newUrl", "commentUrl"],
+    changes: ["name", "word", "ref", "id", "markup", "bodyLabel", "revision", "url", "newUrl", "diffUrl", "compareUrl"],
+    fork: ["name", "branchUrl", "commitUrl"]
+  };
+  var NEUTRAL = {
+    issues: { name: "upstream", word: "issue", ref: "#", id: "number", markup: "markdown", bodyLabel: "Description" },
+    changes: { name: "upstream", word: "change", ref: "#", id: "number", markup: "markdown", bodyLabel: "Description", revision: "" },
+    fork: { name: "" }
+  };
+  function github() {
+    var up = REPO_RE.test(cfg.repo) ? "https://github.com/{repo}" : "";
+    var fk = REPO_RE.test(cfg.fork) ? cfg.fork : "", p = fk.split("/");
+    var cmp = up && fk ? up + "/compare/{base}..." + p[0] + ":" + p[1] + ":{branch}" : "";
+    return {
+      issues: { name: "GitHub", word: "issue", ref: "#", id: "number", markup: "markdown", bodyLabel: "Description",
+        url: up && up + "/issues/{n}", newUrl: up && up + "/issues/new", commentUrl: up && up + "/issues/{n}#new_comment_field" },
+      changes: { name: "GitHub", word: "PR", ref: "#", id: "number", markup: "markdown", bodyLabel: "Description", revision: "",
+        url: up && up + "/pull/{n}", newUrl: cmp && cmp + "?expand=1", diffUrl: up && up + "/pull/{n}/files", compareUrl: cmp },
+      fork: { name: fk, branchUrl: fk && "https://github.com/" + fk + "/tree/{branch}", commitUrl: fk && "https://github.com/" + fk + "/commit/{sha}" }
+    };
+  }
+  var forge = github();
+  function applyForge() {
+    var f = profile.forge && typeof profile.forge === "object" ? profile.forge : null;
+    if (!f) { forge = github(); return; }
+    // A profile's forge replaces GitHub's entirely: a template it leaves out is no link, not a GitHub one.
+    var out = {};
+    Object.keys(CHANNEL_KEYS).forEach(function (k) {
+      var src = f[k] && typeof f[k] === "object" ? f[k] : {}, c = {};
+      CHANNEL_KEYS[k].forEach(function (key) { c[key] = typeof src[key] === "string" ? src[key] : (NEUTRAL[k][key] || ""); });
+      if (c.id !== "message-id") c.id = "number";
+      if (c.markup !== "text") c.markup = "markdown";
+      out[k] = c;
+    });
+    forge = out;
+  }
+  function chan(field) { return field === "pr" ? forge.changes : forge.issues; }
+  // A link from a forge template, or null when it is not https or a value it needs is missing.
+  function tpl(t, vars) {
+    if (typeof t !== "string" || !/^https:\/\//.test(t)) return null;
+    var bad = false;
+    var out = t.replace(/\{(repo|base|branch|n|sha)\}/g, function (_, k) {
+      var v = vars && vars[k];
+      if (v == null || v === "") { bad = true; return ""; }
+      return k === "n" && typeof v === "string" ? encodeURIComponent(v) : String(v);
+    });
+    return bad ? null : out;
+  }
+  function groupRepo(gid) {
+    for (var i = 0; i < groupsMeta.length; i++) if (groupsMeta[i].id === gid && SAFE_PATH.test(str(groupsMeta[i].repo))) return groupsMeta[i].repo;
+    return "";
+  }
+  function queueVars() { return { repo: SAFE_PATH.test(cfg.repo) ? cfg.repo : "", base: cfg.base }; }
+  function stepVars(d) {
+    var v = queueVars();
+    if (d) { v.repo = groupRepo(d.group) || v.repo; v.branch = validBranch(d.branch) ? d.branch : ""; }
+    return v;
+  }
+  function withN(vars, n) { var v = {}; Object.keys(vars).forEach(function (k) { v[k] = vars[k]; }); v.n = n; return v; }
+  function withSha(vars, sha) { var v = withN(vars, null); delete v.n; v.sha = sha; return v; }
+  // A step's issue or change: a positive integer, or a mail Message-ID (without its angle brackets).
+  function parseRef(field, raw) {
+    if (raw == null || raw === "") return null;
+    var c = chan(field);
+    if (c.id === "message-id") {
+      var m = String(raw).trim().replace(/^<|>$/g, "");
+      return /^[^\s<>"]{3,250}$/.test(m) ? m : null;
+    }
+    var s = String(raw).trim();
+    if (c.ref && s.indexOf(c.ref) === 0) s = s.slice(c.ref.length);
+    return num(s.replace(/^[#!]/, "").trim());
+  }
+  function refOf(d, field) { return d ? parseRef(field, d[field]) : null; }
+  function refLabel(field, v) {
+    return typeof v === "number" ? chan(field).ref + v : "<" + (v.length > 28 ? v.slice(0, 27) + "…" : v) + ">";
+  }
+  // "PR #34", "MR !34", "CL 877781" (the ref already says CL), "patch <id>".
+  function named(field, v) {
+    var c = chan(field), l = refLabel(field, v);
+    return typeof v === "number" && c.ref && c.ref !== "#" && c.ref !== "!" ? l : c.word + " " + l;
+  }
+  function refNode(field, v, vars) {
+    var u = tpl(chan(field).url, withN(vars, v)), t = refLabel(field, v);
+    if (!u) return document.createTextNode(t);
+    var a = link(u, t); if (typeof v === "string") a.title = v;
+    return a;
+  }
+  function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  function plural(w) { return /(s|sh|ch|x)$/i.test(w) ? w + "es" : w + "s"; }
+  function filedWord(c) { return c.id === "message-id" ? "Sent" : "Filed"; }
+  function onWord(c) { return (c.id === "message-id" ? "Send to " : "File on ") + c.name; }
+  function bothNames() { return forge.issues.name === forge.changes.name ? forge.issues.name : forge.issues.name + " and " + forge.changes.name; }
   var CHECKS = {
-    pr: [["reviewed", "Manual review"], ["filed", "Filed"], ["changelog", "CHANGELOG"], ["merged", "Merged"]],
-    issue: [["reviewed", "Manual review"], ["filed", "Filed"]],
+    pr: [["manualReview", "Manual review"], ["filed", "Filed"], ["changelog", "CHANGELOG"], ["merged", "Merged"]],
+    issue: [["manualReview", "Manual review"], ["filed", "Filed"]],
     comment: [["posted", "Posted"]]
   };
+  function checkLabel(key, kind) {
+    if (key === "filed") return filedWord(chan(kind === "pr" ? "pr" : "issue"));
+    if (key === "posted") return forge.issues.id === "message-id" ? "Sent" : "Posted";
+    for (var i = 0; i < CHECKS[kind].length; i++) if (CHECKS[kind][i][0] === key) return CHECKS[kind][i][1];
+    return key;
+  }
   var ACTIONS = {
     review: "Review it (Fable)", apply: "Apply review items", reword: "Reword",
-    rebase: "Rebase on its base", sync: "Sync with GitHub", file: "File on GitHub",
-    post: "Post on GitHub", ask: "Ask a question"
+    rebase: "Rebase on its base", sync: "Sync", file: "File", post: "Post", ask: "Ask a question"
   };
+  function actionLabel(a, kind) {
+    var c = kind === "pr" ? forge.changes : forge.issues;
+    if (a === "sync") return "Sync with " + (kind === "queue" ? bothNames() : c.name);
+    if (a === "file") return onWord(c);
+    if (a === "post") return c.id === "message-id" ? "Send to " + c.name : "Post on " + c.name;
+    return ACTIONS[a] || a;
+  }
   var KIND_ACTIONS = {
     pr: ["review", "apply", "reword", "rebase", "sync", "file", "ask"],
     issue: ["review", "apply", "reword", "sync", "file", "ask"],
@@ -318,8 +432,9 @@ table.diff tr.ctx td.code::before { content: " "; }
     if (typeof CSS !== "undefined" && CSS.supports && CSS.supports("field-sizing", "content")) return;
     ta.rows = Math.min(30, Math.max(4, ta.value.split("\n").length + 1));
   }
-  function validBranch(b) { return typeof b === "string" && /^[A-Za-z0-9._\/-]+$/.test(b); }
+  function validBranch(b) { return typeof b === "string" && /^(?!.*\.\.)[A-Za-z0-9._\/-]+$/.test(b); }
   function num(v) { var n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; }
+  function nat(v) { if (v === null || v === "" || v === undefined) return null; var n = Number(v); return Number.isInteger(n) && n >= 0 ? n : null; }
   function str(v) { return typeof v === "string" ? v : ""; }
   function when(ms) {
     var n = Number(ms); if (!n) return "";
@@ -328,25 +443,47 @@ table.diff tr.ctx td.code::before { content: " "; }
   }
   function showError(msg) { statusEl.textContent = msg; statusEl.className = "err"; }
 
-  // Render Markdown as GitHub shows it: GFM with line breaks, sanitized, #NNNN linked to the tracker.
-  function linkRefs(root) {
-    if (!hasRepo()) return;
+  // Link #N and !N to the upstream tracker, by the forge's notation: an issue's prefix wins when both are "#".
+  function linkRefs(root, vars) {
+    vars = vars || queueVars();
+    var by = {};
+    ["changes", "issues"].forEach(function (k) {
+      var c = forge[k];
+      if ((c.ref === "#" || c.ref === "!") && c.id === "number" && c.url) by[c.ref] = k === "issues" ? "issue" : "pr";
+    });
+    if (!by["#"] && !by["!"]) return;
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     var nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     nodes.forEach(function (t) {
       if (!t.parentNode || t.parentNode.closest("a, code, pre")) return;
-      var s = t.nodeValue, re = /(^|[^\w&\/#])#(\d+)\b/g, m, last = 0, frag = null;
+      var s = t.nodeValue, re = /(^|[^\w&\/#!])([#!])(\d+)\b/g, m, last = 0, frag = null;
       while ((m = re.exec(s))) {
+        var field = by[m[2]], u = field && tpl(chan(field).url, withN(vars, Number(m[3])));
+        if (!u) continue;
         frag = frag || document.createDocumentFragment();
         var start = m.index + m[1].length;
-        frag.append(document.createTextNode(s.slice(last, start)), link(gh() + "/issues/" + m[2], "#" + m[2]));
-        last = start + 1 + m[2].length;
+        frag.append(document.createTextNode(s.slice(last, start)), link(u, m[2] + m[3]));
+        last = start + 1 + m[3].length;
       }
       if (frag) { frag.append(document.createTextNode(s.slice(last))); t.parentNode.replaceChild(frag, t); }
     });
   }
-  function renderMarkdown(box, text) {
+  // Plain text (mail, commit messages): blocks between blank lines, shown as written, in a fixed-width font.
+  function renderPlain(box, text, vars) {
+    box.textContent = "";
+    (text || "").split(/\n[ \t]*\n/).forEach(function (b) {
+      b = b.replace(/^\n+|\n+$/g, "");
+      if (b) box.append(el("p", "plain", b));
+    });
+    linkRefs(box, vars);
+  }
+  function renderDraft(box, text, markup, vars) {
+    if (markup === "text") renderPlain(box, text, vars); else renderMarkdown(box, text, vars);
+    annotateSentences(box, markup === "text");
+  }
+  // Render Markdown as GitHub shows it: GFM with line breaks, sanitized, #N linked to the tracker.
+  function renderMarkdown(box, text, vars) {
     box.textContent = "";
     if (!window.marked || !window.DOMPurify) {
       box.append(el("p", "md-fallback", "The Markdown renderer did not load, so this is the raw text."), el("pre", null, text));
@@ -360,7 +497,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       box.append(el("p", "md-fallback", "This text could not be rendered, so this is the raw text."), el("pre", null, text));
       return;
     }
-    linkRefs(box);
+    linkRefs(box, vars);
     box.querySelectorAll("a[href]").forEach(function (a) {
       if (!/^https:\/\//.test(a.getAttribute("href") || "")) { a.removeAttribute("href"); return; }
       a.target = "_blank"; a.rel = "noopener";
@@ -412,21 +549,31 @@ table.diff tr.ctx td.code::before { content: " "; }
     H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading", H6: "heading" };
   var segmenter = null;
   try { if (typeof Intl !== "undefined" && Intl.Segmenter) segmenter = new Intl.Segmenter("en", { granularity: "sentence" }); } catch (e) { segmenter = null; }
-  function sentenceRanges(s) {
+  // soft: line breaks are wrapping, not ends of sentences (plain text, where lines are wrapped by hand).
+  function sentenceRanges(s, soft) {
     var out = [];
     function keep(a, b) {
       while (a < b && /\s/.test(s[a])) a++;
       while (b > a && /\s/.test(s[b - 1])) b--;
       if (b > a) out.push([a, b]);
     }
-    s.split("\n").reduce(function (at, line) {
-      if (segmenter) Array.from(segmenter.segment(line), function (g) { keep(at + g.index, at + g.index + g.segment.length); });
+    (soft ? [s.replace(/\n/g, " ")] : s.split("\n")).reduce(function (at, line) {
+      // A break with no space after it ("!34", a GitLab reference) does not end a sentence: join it to the next segment.
+      if (segmenter) {
+        var from = null;
+        Array.from(segmenter.segment(line), function (g) {
+          if (from === null) from = g.index;
+          var end = g.index + g.segment.length;
+          if (end < line.length && !/\s$/.test(g.segment)) return;
+          keep(at + from, at + end); from = null;
+        });
+      }
       else { var re = /[^.!?]+(?:[.!?]+["')\]]*|$)/g, m; while ((m = re.exec(line)) && m[0]) keep(at + m.index, at + m.index + m[0].length); }
       return at + line.length + 1;
     }, 0);
     return out;
   }
-  function annotateSentences(box) {
+  function annotateSentences(box, soft) {
     var p = 0;
     box.querySelectorAll(UNITS).forEach(function (unit) {
       var parts = [], s = "";
@@ -443,7 +590,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       p++;
       var kind = UNIT_KIND[unit.tagName] || "";
       if (unit.tagName === "PRE") { unit.dataset.p = p; unit.dataset.kind = kind; return; }
-      var ranges = sentenceRanges(s);
+      var ranges = sentenceRanges(s, soft);
       parts.forEach(function (part) {
         var a0 = part.at, b0 = a0 + part.node.nodeValue.length, pos = a0, frag = null;
         ranges.forEach(function (r, i) {
@@ -504,9 +651,12 @@ table.diff tr.ctx td.code::before { content: " "; }
   function renderMeta(m) {
     m = queueMeta = m || {};
     applyCfg();
-    document.getElementById("eyebrow").textContent = str(m.eyebrow) || (hasRepo() ? cfg.repo + (REPO_RE.test(cfg.fork) ? " \u00b7 branches on " + cfg.fork : "") : "");
+    document.getElementById("eyebrow").textContent = str(m.eyebrow) || (cfg.repo ? cfg.repo + (cfg.fork ? " \u00b7 branches on " + cfg.fork : "") : "");
     document.getElementById("heading").textContent = str(m.title) || ((str(profile.project) ? profile.project + " contrib queue" : "Contrib queue") + (str(m.name) ? " · " + str(m.name) : ""));
     document.getElementById("lede").textContent = str(m.lede);
+    var up = document.getElementById("upgrade"), old = Object.keys(m).length > 0 && !(nat(m.schema) >= 2);
+    up.hidden = !old;
+    up.textContent = old ? "This queue was filled by an older page: ask Claude to upgrade it. Until then the manual-review boxes and the upstream state are blank." : "";
     var ext = document.getElementById("externals"); ext.textContent = "";
     (Array.isArray(m.externals) ? m.externals : []).forEach(function (x) {
       if (!x || !str(x.text)) return;
@@ -519,22 +669,26 @@ table.diff tr.ctx td.code::before { content: " "; }
     notes.forEach(function (n) { var li = el("li", null, n); linkRefs(li); ul.append(li); });
     document.getElementById("notes").hidden = !notes.length;
     groupsMeta = (Array.isArray(m.groups) ? m.groups : []).filter(function (g) { return g && /^[A-Za-z0-9_-]+$/.test(str(g.id)); });
+    Object.keys(rowsAsk).forEach(relabelAsk);
     groupsMeta.forEach(function (g) { var s = ensureGroup(g.id); s.title.textContent = str(g.title) || g.id; s.note.textContent = str(g.note); });
     orderGroups();
     Object.keys(rows).forEach(function (id) { fill(id, data[id]); });
     Object.keys(rowsAsk).forEach(renderReqs);
+    gates(); summary();
   }
   function applyCfg() {
     [profile, queueMeta].forEach(function (m) {
-      if (typeof m.repo === "string" && REPO_RE.test(m.repo)) cfg.repo = m.repo;
-      if (typeof m.fork === "string" && REPO_RE.test(m.fork)) cfg.fork = m.fork;
+      if (typeof m.repo === "string" && m.repo) cfg.repo = m.repo;
+      if (typeof m.fork === "string" && m.fork) cfg.fork = m.fork;
       if (validBranch(m.base)) cfg.base = m.base;
     });
+    applyForge();
   }
 
   // ---- project profile: rendered Markdown, editable per section ----
-  var PROFILE_FIELDS = [["policies", "Contributing and AI rules"], ["style", "Style of merged PRs and addressed issues"],
-    ["reviewers", "Maintainers, and the review agents' persona"], ["build", "Build and test"], ["routing", "Issue, PR, or both"]];
+  var PROFILE_FIELDS = [["policies", "Contributing and AI rules"], ["style", "Style of merged changes and addressed issues"],
+    ["reviewers", "Maintainers, and the review agents' persona"], ["build", "Build and test"], ["channels", "Where and how to file"],
+    ["routing", "Issue, change, or both"]];
   var profileParts = {};
   function buildProfile() {
     var sec = document.getElementById("profile");
@@ -596,11 +750,11 @@ table.diff tr.ctx td.code::before { content: " "; }
     if (profile.derivedAt) bits.push("Derived " + when(profile.derivedAt));
     if (str(profile.derivedFrom)) bits.push("from " + profile.derivedFrom);
     document.getElementById("profile-derived").textContent = bits.length ? bits.join(" ") + "." :
-      "Claude derives this from the project's contributing rules, its merged PRs and addressed issues, and its maintainers.";
+      "Claude derives this from where and how the project takes contributions, its contributing rules, its merged changes and addressed issues, and its maintainers.";
     var edited = profile.edited && typeof profile.edited === "object" ? profile.edited : {};
     PROFILE_FIELDS.forEach(function (f) {
       var k = f[0], part = profileParts[k], v = str(profile[k]);
-      part.part.hidden = !v && k === "routing";
+      part.part.hidden = !v && (k === "routing" || k === "channels");
       part.who.textContent = edited[k] ? "Edited by you" : "Derived by Claude";
       if (document.activeElement !== part.ta && !part.isDirty()) { part.ta.value = v; part.refreshLines(); }
       if (!part.isEditing()) renderProfileView(part.view, part.ta.value || "_Not derived yet._");
@@ -651,7 +805,8 @@ table.diff tr.ctx td.code::before { content: " "; }
   function labelFor(stepId) {
     var d = stepId && data[stepId];
     if (!d) return "Whole queue";
-    var n = d.kind === "pr" && num(d.pr) ? "PR #" + num(d.pr) : (num(d.issue) ? "#" + num(d.issue) : stepId);
+    var pr = d.kind === "pr" ? refOf(d, "pr") : null, is = refOf(d, "issue");
+    var n = pr != null ? named("pr", pr) : (is != null ? refLabel("issue", is) : stepId);
     return n + " " + str(d.title);
   }
   function buildAsk(stepId, kind) {
@@ -663,7 +818,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     var line = el("div", "ask-line");
     var sel = document.createElement("select"); sel.id = "ask-action-" + key;
     sel.setAttribute("aria-label", "What Claude should do");
-    KIND_ACTIONS[kind].forEach(function (a) { var o = el("option", null, ACTIONS[a]); o.value = a; sel.append(o); });
+    KIND_ACTIONS[kind].forEach(function (a) { var o = el("option", null, actionLabel(a, kind)); o.value = a; sel.append(o); });
     var ta = document.createElement("textarea"); ta.className = "short"; ta.id = "ask-text-" + key; ta.maxLength = 3000;
     ta.setAttribute("aria-label", "Details for Claude");
     var btn = el("button", "btn primary", "Send to Claude"); btn.type = "submit"; btn.id = "ask-send-" + key;
@@ -685,7 +840,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       if (NEEDS_TEXT[action] && !text) { state.className = "send-state err"; state.textContent = NEEDS_TEXT[action]; ta.focus(); return; }
       if (!db) { state.className = "send-state err"; state.textContent = "The queue's store is not reachable, so nothing was sent."; return; }
       var id = "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      var label = (labelFor(stepId) + ": " + ACTIONS[action]).slice(0, 120);
+      var label = (labelFor(stepId) + ": " + actionLabel(action, kind)).slice(0, 120);
       var payload = { label: label, requestId: id, step: stepId || null, action: action, text: text };
       // The platform refuses a send over 4 KiB of JSON: save such a request, don't send it.
       var tooLong = new TextEncoder().encode(JSON.stringify(payload)).length > 4000;
@@ -734,10 +889,14 @@ table.diff tr.ctx td.code::before { content: " "; }
           show();
         });
     });
-    rowsAsk[key] = { list: list, more: more, isAll: function () { return showAll; }, sum: sum };
+    rowsAsk[key] = { list: list, more: more, isAll: function () { return showAll; }, sum: sum, sel: sel, kind: kind };
     return fold;
   }
   var rowsAsk = {};
+  function relabelAsk(key) {
+    var ui = rowsAsk[key]; if (!ui) return;
+    Array.prototype.forEach.call(ui.sel.options, function (o) { o.textContent = actionLabel(o.value, ui.kind); });
+  }
   function renderReqs(key) {
     var ui = rowsAsk[key]; if (!ui) return;
     var mine = Object.keys(reqs).filter(function (id) { return (reqs[id].step || "queue") === key; })
@@ -750,14 +909,14 @@ table.diff tr.ctx td.code::before { content: " "; }
       var r = reqs[id], st = STATUS_TEXT[r.status] ? r.status : "open";
       var li = el("li", "req st-" + st);
       var head = el("div", "req-head");
-      head.append(el("span", "chip st-" + st, STATUS_TEXT[st]), el("b", null, ACTIONS[r.action] || str(r.action)), el("span", null, when(r.createdAt)));
+      head.append(el("span", "chip st-" + st, STATUS_TEXT[st]), el("b", null, ACTIONS[r.action] ? actionLabel(r.action, ui.kind) : str(r.action)), el("span", null, when(r.createdAt)));
       if (st === "open") {
         var w = el("button", "linkish", "Withdraw"); w.type = "button";
         w.addEventListener("click", function () { write("requests/" + id, { status: "withdrawn", doneAt: Date.now() }); });
         head.append(w);
       }
       li.append(head, el("p", "req-text", str(r.text)));
-      if (str(r.reply)) { var box = el("div", "md-view reply"); renderMarkdown(box, r.reply); li.append(box); }
+      if (str(r.reply)) { var box = el("div", "md-view reply"); renderMarkdown(box, r.reply, key === "queue" ? undefined : stepVars(data[key])); li.append(box); }
       ui.list.append(li);
     });
     ui.more.hidden = mine.length <= 3;
@@ -772,37 +931,36 @@ table.diff tr.ctx td.code::before { content: " "; }
     var body = el("div", "body");
     var titleLine = el("div", "title-line");
     var issue = el("span", "issue");
-    var kindEl = el("span", "kind", kind === "pr" ? "PR" : kind);
+    var kindEl = el("span", "kind");
     var title = el("span", "title");
     titleLine.append(issue, title, kindEl);
     var meta = el("div", "meta");
     var why = el("p", "why");
     var gate = el("p", "gate"); gate.hidden = true;
     var controls = el("div", "controls");
-    var checks = {};
+    var checks = {}, checkText = {};
     CHECKS[kind].forEach(function (c) {
       var lab = el("label", "check");
       var box = document.createElement("input");
       box.type = "checkbox"; box.id = "chk-" + id + "-" + c[0];
       box.addEventListener("change", function () { var p = { checks: {} }; p.checks[c[0]] = box.checked; write("steps/" + id, p); });
-      lab.append(box, document.createTextNode(c[1]));
+      checkText[c[0]] = document.createTextNode(c[1]);
+      lab.append(box, checkText[c[0]]);
       controls.append(lab);
       checks[c[0]] = box;
     });
-    var numInput = null, field = kind === "pr" ? "pr" : (kind === "issue" ? "issue" : null);
+    var numInput = null, numText = null, field = kind === "pr" ? "pr" : (kind === "issue" ? "issue" : null);
     if (field) {
-      var prLab = el("label", "pr", kind === "pr" ? "PR #" : "Issue #");
+      var prLab = el("label", "pr");
+      numText = el("span");
       numInput = document.createElement("input");
-      numInput.type = "text"; numInput.inputMode = "numeric"; numInput.id = "num-" + id;
-      numInput.placeholder = "number"; numInput.autocomplete = "off";
-      numInput.setAttribute("aria-label", (kind === "pr" ? "PR" : "Issue") + " number for " + id);
+      numInput.type = "text"; numInput.id = "num-" + id; numInput.autocomplete = "off";
       numInput.addEventListener("change", function () {
-        var raw = numInput.value.trim().replace(/^#/, "");
-        var n = raw === "" ? null : num(raw);
-        if (raw !== "" && n === null) { numInput.value = data[id] && num(data[id][field]) ? String(num(data[id][field])) : ""; return; }
+        var raw = numInput.value.trim(), n = parseRef(field, raw);
+        if (raw !== "" && n === null) { var cur = refOf(data[id], field); numInput.value = cur != null ? String(cur) : ""; return; }
         var p = {}; p[field] = n; write("steps/" + id, p);
       });
-      prLab.append(numInput);
+      prLab.append(numText, numInput);
       controls.append(prLab);
     }
     var fableN = null;
@@ -826,7 +984,7 @@ table.diff tr.ctx td.code::before { content: " "; }
 
     // Draft: title, Markdown body with preview, notes
     var draft = el("details", "fold draft"); draft.hidden = true; draft.id = "draft-" + id;
-    var sum = el("summary", null, kind === "comment" ? "Comment draft" : (kind === "issue" ? "Issue draft" : "PR draft"));
+    var sum = el("summary");
     var inner = el("div", "draft-inner");
     var dTitleLabel = el("label", "draft-label", "Title");
     var dTitle = document.createElement("input");
@@ -834,7 +992,8 @@ table.diff tr.ctx td.code::before { content: " "; }
     dTitleLabel.htmlFor = dTitle.id;
     var noTitle = kind === "comment";
     dTitle.hidden = noTitle; dTitleLabel.hidden = noTitle;
-    var dBodyLabel = el("label", "draft-label", kind === "comment" ? "Comment" : "Description");
+    var dRcpt = el("div", "rcpt"); dRcpt.hidden = true;
+    var dBodyLabel = el("label", "draft-label");
     var dBody = document.createElement("textarea"); dBody.id = "draft-body-" + id; dBody.spellcheck = true;
     dBodyLabel.htmlFor = dBody.id;
     var dBodyHead = el("div", "draft-head");
@@ -845,12 +1004,12 @@ table.diff tr.ctx td.code::before { content: " "; }
     var mdView = el("div", "md-view"); mdView.id = "draft-md-" + id; mdView.hidden = true;
     sentenceTips(mdView);
     var preview = false;
-    function renderPreview() { renderMarkdown(mdView, dBody.value); annotateSentences(mdView); }
+    function renderPreview() { renderDraft(mdView, dBody.value, chan(kind === "pr" ? "pr" : "issue").markup, stepVars(data[id])); }
     function setPreview(on) {
       preview = on;
       if (on) renderPreview();
       mdView.hidden = !on; lined.el.hidden = on;
-      mdBtn.textContent = on ? "Edit Markdown" : "Preview";
+      mdBtn.textContent = on ? (chan(kind === "pr" ? "pr" : "issue").markup === "text" ? "Edit text" : "Edit Markdown") : "Preview";
       if (!on) dBody.focus();
     }
     mdBtn.addEventListener("click", function () { setPreview(!preview); });
@@ -884,12 +1043,12 @@ table.diff tr.ctx td.code::before { content: " "; }
     dBody.addEventListener("blur", function () { if (saveTimer) { clearTimeout(saveTimer); save(); } });
     var copyRow = el("div", "copy-row");
     var copyT = el("button", "btn", "Copy title"); copyT.type = "button"; copyT.hidden = noTitle;
-    var copyB = el("button", "btn", kind === "comment" ? "Copy comment" : "Copy description"); copyB.type = "button";
+    var copyB = el("button", "btn"); copyB.type = "button";
     var copied = el("span", "copied"); copied.setAttribute("aria-live", "polite");
     copyRow.append(copyT, copyB, saveState, copied);
-    var dNotesLabel = el("p", "draft-label", "Not for GitHub");
+    var dNotesLabel = el("p", "draft-label", "Not for upstream");
     var dNotes = el("pre", "notes-text");
-    inner.append(dTitleLabel, dTitle, dBodyHead, lined.el, mdView, copyRow, dNotesLabel, dNotes);
+    inner.append(dRcpt, dTitleLabel, dTitle, dBodyHead, lined.el, mdView, copyRow, dNotesLabel, dNotes);
     draft.append(sum, inner);
     function copy(text, node, what) {
       function fallback() { node.focus(); node.select(); copied.textContent = "Selected; press Ctrl+C or ⌘C to copy the " + what + "."; }
@@ -897,7 +1056,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       catch (e) { fallback(); }
     }
     copyT.addEventListener("click", function () { copy(dTitle.value, dTitle, "title"); });
-    copyB.addEventListener("click", function () { if (preview) setPreview(false); copy(dBody.value, dBody, kind === "comment" ? "comment" : "description"); });
+    copyB.addEventListener("click", function () { if (preview) setPreview(false); copy(dBody.value, dBody, copyB.dataset.what || "text"); });
 
     // Commits and diff
     var changes = el("details", "fold changes"); changes.hidden = true; changes.id = "changes-" + id;
@@ -910,7 +1069,8 @@ table.diff tr.ctx td.code::before { content: " "; }
     body.append(titleLine, meta, why, gate, controls, links, draft, changes, ask);
     row.append(numEl, body);
     rows[id] = { el: row, kind: kind, field: field, num: numEl, issue: issue, title: title, meta: meta, why: why, gate: gate,
-                 checks: checks, numInput: numInput, fableN: fableN, links: links, draft: draft,
+                 checks: checks, checkText: checkText, numInput: numInput, numText: numText, fableN: fableN, links: links, draft: draft,
+                 kindEl: kindEl, sum: sum, dTitleLabel: dTitleLabel, dBodyLabel: dBodyLabel, copyB: copyB, dRcpt: dRcpt,
                  dTitle: dTitle, dBody: dBody, dNotes: dNotes, dNotesLabel: dNotesLabel, dirty: dirty,
                  changes: changes, csum: csum, cinner: cinner, changesHead: null, changesDone: false,
                  refreshPreview: function () { lined.refresh(); if (preview) renderPreview(); } };
@@ -921,50 +1081,73 @@ table.diff tr.ctx td.code::before { content: " "; }
     var r = rows[id]; if (!r || !d) return;
     // A step is named by its id, shown as is: never by its position (order only sorts).
     r.num.textContent = id;
+    relabel(r, id);
+    var vars = stepVars(d);
     r.issue.textContent = "";
-    var issueN = num(d.issue);
-    if (issueN) r.issue.append(hasRepo() ? link(gh() + "/issues/" + issueN, "#" + issueN) : document.createTextNode("#" + issueN));
+    var issueN = refOf(d, "issue"), prN = refOf(d, "pr");
+    if (issueN != null) r.issue.append(refNode("issue", issueN, vars));
     r.title.textContent = str(d.title);
     r.meta.textContent = "";
     if (validBranch(d.branch)) {
       var b = el("span"); b.append(document.createTextNode("Branch "));
-      if (REPO_RE.test(cfg.fork)) {
-        var a = link(forkUrl() + "/tree/" + d.branch, "");
-        a.className = "branch"; a.title = "Branch on " + cfg.fork;
+      var bu = tpl(forge.fork.branchUrl, vars);
+      if (bu) {
+        var a = link(bu, "");
+        a.className = "branch"; if (forge.fork.name) a.title = "Branch on " + forge.fork.name;
         a.append(el("code", null, d.branch)); b.append(a);
       } else b.append(el("code", null, d.branch));
       r.meta.append(b);
     }
-    if (str(d.dependsOn)) { var dep = el("span", null, "Depends on " + d.dependsOn); linkRefs(dep); r.meta.append(dep); }
-    if (d.gh && typeof d.gh === "object") {
-      var g = el("span", "gh-state"); g.append(document.createTextNode("GitHub: "), el("b", null, str(d.gh.state) || "?"));
-      var c = Number(d.gh.comments) || 0, rv = Number(d.gh.reviews) || 0;
-      if (c) g.append(document.createTextNode(" · " + c + (c === 1 ? " comment" : " comments")));
+    if (str(d.dependsOn)) { var dep = el("span", null, "Depends on " + d.dependsOn); linkRefs(dep, vars); r.meta.append(dep); }
+    var c = r.kind === "pr" ? forge.changes : forge.issues;
+    var rev = nat(d.revision);
+    if (rev != null && c.revision) r.meta.append(el("span", null, c.revision.length === 1 ? c.revision + rev : cap(c.revision) + " " + rev));
+    var up = d.upstream && typeof d.upstream === "object" ? d.upstream : null;
+    if (up) {
+      var g = el("span", "up-state"); g.append(document.createTextNode(c.name + ": "), el("b", null, str(up.state) || "?"));
+      var nc = Number(up.comments) || 0, rv = Number(up.reviews) || 0;
+      if (nc) g.append(document.createTextNode(" · " + nc + (nc === 1 ? " comment" : " comments")));
       if (rv) g.append(document.createTextNode(" · " + rv + (rv === 1 ? " review" : " reviews")));
-      if (d.gh.updatedAt) g.append(document.createTextNode(" · " + when(Date.parse(d.gh.updatedAt) || d.gh.updatedAt)));
+      if (str(up.votes)) g.append(document.createTextNode(" · " + up.votes));
+      if (up.updatedAt) g.append(document.createTextNode(" · " + when(Date.parse(up.updatedAt) || up.updatedAt)));
       r.meta.append(g);
     }
     r.why.textContent = str(d.why);
     var checks = d.checks || {};
     Object.keys(r.checks).forEach(function (k) { var box = r.checks[k]; if (document.activeElement !== box) box.checked = !!checks[k]; });
-    var n = r.field ? num(d[r.field]) : null;
-    if (r.numInput && document.activeElement !== r.numInput) r.numInput.value = n ? String(n) : "";
+    var n = r.field ? refOf(d, r.field) : null;
+    if (r.numInput && document.activeElement !== r.numInput) r.numInput.value = n != null ? String(n) : "";
     r.links.textContent = "";
-    var prN = num(d.pr);
-    if (!hasRepo()) { finishFill(id, d, r); return; }
+    function add(u, text) { if (u) r.links.append(link(u, text)); }
     if (r.kind === "pr") {
-      if (prN) r.links.append(link(gh() + "/pull/" + prN, "Open PR #" + prN));
-      else if (validBranch(d.branch) && REPO_RE.test(cfg.fork)) {
-        var parts = cfg.fork.split("/");
-        r.links.append(link(gh() + "/compare/" + cfg.base + "..." + parts[0] + ":" + parts[1] + ":" + d.branch + "?expand=1", "Start the PR"));
-      }
+      if (prN != null) add(tpl(c.url, withN(vars, prN)), "Open " + named("pr", prN));
+      else add(tpl(c.newUrl, vars), "Start the " + c.word);
     } else if (r.kind === "issue") {
-      if (issueN) r.links.append(link(gh() + "/issues/" + issueN, "Open issue #" + issueN));
-      else r.links.append(link(gh() + "/issues/new", "Start the issue"));
-    } else if (issueN) {
-      r.links.append(link(gh() + "/issues/" + issueN + "#new_comment_field", "Comment on #" + issueN));
+      if (issueN != null) add(tpl(c.url, withN(vars, issueN)), "Open " + named("issue", issueN));
+      else add(tpl(c.newUrl, vars), "Start the " + c.word);
+    } else if (issueN != null) {
+      add(tpl(c.commentUrl, withN(vars, issueN)) || tpl(c.url, withN(vars, issueN)), (c.id === "message-id" ? "Reply to " : "Comment on ") + refLabel("issue", issueN));
     }
     finishFill(id, d, r);
+  }
+  // Labels that name the forge's things ("PR", "MR", "patch", "Filed", "Sent"), redone whenever the profile changes.
+  function relabel(r, id) {
+    var kind = r.kind, c = kind === "pr" ? forge.changes : forge.issues;
+    r.kindEl.textContent = kind === "comment" ? (c.id === "message-id" ? "reply" : "comment") : c.word;
+    Object.keys(r.checkText).forEach(function (k) { r.checkText[k].nodeValue = checkLabel(k, kind); });
+    if (r.numText) {
+      var mail = c.id === "message-id";
+      r.numText.textContent = mail ? "Message-ID " : cap(c.word) + (c.ref === "#" || c.ref === "!" ? " " + c.ref : " number ");
+      r.numInput.placeholder = mail ? "message id" : "number";
+      r.numInput.inputMode = mail ? "text" : "numeric";
+      r.numInput.classList.toggle("wide", mail);
+      r.numInput.setAttribute("aria-label", (mail ? "Message-ID" : cap(c.word) + " number") + " for " + id);
+    }
+    var body = kind === "comment" ? (c.id === "message-id" ? "Reply" : "Comment") : c.bodyLabel || "Description";
+    r.sum.textContent = (kind === "comment" ? body : cap(c.word)) + " draft";
+    r.dBodyLabel.textContent = body;
+    r.dTitleLabel.textContent = c.id === "message-id" ? "Subject" : "Title";
+    r.copyB.textContent = "Copy " + body.toLowerCase(); r.copyB.dataset.what = body.toLowerCase();
   }
   function finishFill(id, d, r) {
     var checks = d.checks || {};
@@ -975,6 +1158,15 @@ table.diff tr.ctx td.code::before { content: " "; }
       if (document.activeElement !== r.dBody && !r.dirty.draftBody) { r.dBody.value = str(d.draftBody); fitRows(r.dBody); r.refreshPreview(); }
       var notes = str(d.draftNotes);
       r.dNotes.textContent = notes; r.dNotes.hidden = !notes; r.dNotesLabel.hidden = !notes;
+      // Mail: who it goes to, shown above the subject; Claude sets it, the page only shows it.
+      var rc = d.recipients && typeof d.recipients === "object" ? d.recipients : {};
+      r.dRcpt.textContent = "";
+      [["to", "To"], ["cc", "Cc"]].forEach(function (f) {
+        var list = Array.isArray(rc[f[0]]) ? rc[f[0]].filter(function (x) { return typeof x === "string" && x; }) : [];
+        if (list.length) { var p = el("p", "base-note"); p.append(el("b", null, f[1] + ": "), document.createTextNode(list.join(", "))); r.dRcpt.append(p); }
+      });
+      if (str(rc.inReplyTo)) { var q = el("p", "base-note"); q.append(el("b", null, "In reply to: "), document.createTextNode("<" + rc.inReplyTo.replace(/^<|>$/g, "") + ">")); r.dRcpt.append(q); }
+      r.dRcpt.hidden = !r.dRcpt.childNodes.length;
     }
     var ch = d.changes;
     var hasChanges = ch && Array.isArray(ch.files) && ch.files.length > 0;
@@ -1006,13 +1198,13 @@ table.diff tr.ctx td.code::before { content: " "; }
     s.setAttribute("aria-label", a + " additions, " + d + " deletions");
     return s;
   }
-  // The PR's files on GitHub, else the branch compared with the main branch.
-  function fullDiffUrl(d) {
-    if (!hasRepo()) return null;
-    if (num(d.pr)) return gh() + "/pull/" + num(d.pr) + "/files";
-    if (!validBranch(d.branch) || !REPO_RE.test(cfg.fork)) return null;
-    var parts = cfg.fork.split("/");
-    return gh() + "/compare/" + cfg.base + "..." + parts[0] + ":" + parts[1] + ":" + d.branch;
+  // The change's files upstream, else the branch compared with the main branch: [url, where].
+  function fullDiff(d) {
+    var vars = stepVars(d), pr = refOf(d, "pr");
+    var u = pr != null ? tpl(forge.changes.diffUrl, withN(vars, pr)) : null;
+    if (u) return [u, forge.changes.name];
+    u = tpl(forge.changes.compareUrl, vars);
+    return u ? [u, forge.changes.name] : null;
   }
   function renderChanges(id) {
     var r = rows[id], d = data[id];
@@ -1027,7 +1219,8 @@ table.diff tr.ctx td.code::before { content: " "; }
       ch.commits.forEach(function (c) {
         var li = el("li");
         var sha = typeof c.sha === "string" && /^[0-9a-f]{40}$/.test(c.sha) ? c.sha : null;
-        if (sha) li.append(REPO_RE.test(cfg.fork) ? link(forkUrl() + "/commit/" + sha, sha.slice(0, 7)) : el("code", null, sha.slice(0, 7)));
+        var cu = sha && tpl(forge.fork.commitUrl, withSha(stepVars(d), sha));
+        if (sha) li.append(cu ? link(cu, sha.slice(0, 7)) : el("code", null, sha.slice(0, 7)));
         li.append(el("span", null, str(c.subject)));
         ol.append(li);
       });
@@ -1065,8 +1258,8 @@ table.diff tr.ctx td.code::before { content: " "; }
       });
       if (f.truncated) {
         var tn = el("p", "base-note trunc", "This file's diff is too large to keep in the queue. ");
-        var full = fullDiffUrl(d);
-        if (full) tn.append(link(full, "See it on GitHub"));
+        var full = fullDiff(d);
+        if (full) tn.append(link(full[0], "See it on " + full[1]));
         det.append(tn);
       }
       table.append(tb); scroll.append(table); det.append(scroll);
@@ -1079,9 +1272,9 @@ table.diff tr.ctx td.code::before { content: " "; }
       var d = data[id], r = rows[id];
       if (!d) return;
       var msg = "";
-      if (d.needsPrOf && data[d.needsPrOf] && !num(data[d.needsPrOf].pr)) {
-        var dep = data[d.needsPrOf];
-        msg = "Waiting for the PR number of " + d.needsPrOf + (num(dep.issue) ? " (#" + num(dep.issue) + ")" : "");
+      if (d.needsPrOf && data[d.needsPrOf] && refOf(data[d.needsPrOf], "pr") == null) {
+        var dep = data[d.needsPrOf], di = refOf(dep, "issue");
+        msg = "Waiting for the " + forge.changes.word + " of " + d.needsPrOf + (di != null ? " (" + refLabel("issue", di) + ")" : "");
       }
       r.gate.textContent = msg;
       r.gate.hidden = !msg;
@@ -1117,9 +1310,10 @@ table.diff tr.ctx td.code::before { content: " "; }
     });
     var box = document.getElementById("summary"); box.textContent = "";
     function item(a, b, rest) { var s = el("span"); s.append(el("b", null, String(a))); if (b != null) s.append(document.createTextNode(" of "), el("b", null, String(b))); s.append(document.createTextNode(" " + rest)); box.append(s); }
-    if (c.issue) item(c.issueFiled, c.issue, "issues filed");
-    if (c.pr) { item(c.prFiled, c.pr, "PRs filed"); item(c.merged, null, "merged"); }
-    if (c.comment) item(c.posted, c.comment, "issue comments posted");
+    var fi = forge.issues, fc = forge.changes;
+    if (c.issue) item(c.issueFiled, c.issue, plural(fi.word) + " " + filedWord(fi).toLowerCase());
+    if (c.pr) { item(c.prFiled, c.pr, plural(fc.word) + " " + filedWord(fc).toLowerCase()); item(c.merged, null, "merged"); }
+    if (c.comment) item(c.posted, c.comment, fi.id === "message-id" ? "replies sent" : "comments posted");
     var total = c.issue + c.pr * 2 + c.comment, done = c.issueFiled + c.prFiled + c.merged + c.posted;
     document.getElementById("meter").style.width = total ? (100 * done / total) + "%" : "0";
   }

@@ -2,8 +2,9 @@
 
 The project profile's `style` sets the register (length, structure, tone)
 for each project. This file is the user's own bar, on top of it, for every
-issue, PR description, commit message and comment. The user files under
-their own name and does not want to sound like a robot.
+issue, report, PR description, cover letter, commit message and comment.
+The user files under their own name and does not want to sound like a
+robot.
 
 ## Why, not what
 
@@ -23,6 +24,13 @@ version pinned to a commit), then why it is wrong. Facts only: no
 maintainers ("Am I right to assume it should be a real division?") rather
 than teach them their own semantics. The cause gets one sentence and a
 permalink pinned to a commit.
+
+Plain text (mail, and Gerrit where the commit message is the
+description): no Markdown, so no backticks, headings or link syntax.
+Wrap lines at 72 columns, but leave commands, output, logs and URLs
+unwrapped and indented. Give a permalink to a web view of the file at a
+commit (cgit, gitweb, the forge), or the path and line with the commit.
+In replies, quote only the lines you answer and answer under them.
 
 Commit messages: subject in the project's register; body says why, for a
 reader of `git log` who has the diff. A tests commit says what the expected
