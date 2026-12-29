@@ -7,9 +7,10 @@ Walks every mapping in the YAML files. A mapping with `source: "<slug> p.N"`
 (or `p.N-M`) must cite an existing page of a registered PDF; if it also has
 a `quote`, every piece of the quote (split on ellipses, pieces > 3 chars)
 must occur, after normalisation, on pages N-1..M+1 of the `-layout` text in
-TEXT-DIR or of `pdftotext -raw`. `quote_from_image: true` skips the quote.
-Sources whose slug is not registered (e.g. "meeting 2026-01-05") are
-counted and skipped. Exit status 1 on any bad page or missing quote.
+TEXT-DIR or of `pdftotext -raw`. A quote with no piece over 3 chars fails.
+`quote_from_image: true` skips the quote. Sources whose slug is not
+registered (e.g. "meeting 2026-01-05") are counted and skipped. Exit
+status 1 on any bad page or missing quote.
 """
 import argparse
 import os
@@ -83,7 +84,10 @@ def check(node, where):
     hay = " ".join(pages[lo - 1:hi] + [raw_page(slug, n) for n in range(lo, hi + 1)])
     hay_flat = re.sub(r"[\W_]", "", hay)
     pieces = [p for p in split_ellipsis(nq) if len(p) > 3]
-    if not all(p in hay or flat(p) in hay_flat for p in pieces):
+    if not pieces:
+        stats["quote_missing"] += 1
+        problems.append(f"{where}: quote has no piece over 3 characters to check: {q[:90]!r}")
+    elif not all(p in hay or flat(p) in hay_flat for p in pieces):
         stats["quote_missing"] += 1
         problems.append(f"{where}: quote not found in {node['source']}: {q[:90]!r}")
 
