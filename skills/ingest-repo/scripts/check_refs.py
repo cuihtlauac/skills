@@ -30,6 +30,30 @@ range widened by 3 lines on each side, the whole file, the message or the
 patch. Sources whose slug is not a registered repository (a PDF page, a
 meeting) are counted and skipped. Exit status 1 on any bad reference or
 missing quote.
+
+Quotes are compared after normalisation (case, whitespace, typographic
+quotes); when that fails, they are compared again with every non-word
+character removed, so that quotes split across table cells still match.
+That fallback ignores operators (`==` matches `=`). Pieces of 3 characters
+or fewer are skipped, but a quote with no longer piece fails.
+
+--exact      compare quotes case-sensitively after normalisation, with no
+             fallback and no short piece skipped: every piece between
+             ellipses must occur, and a quote that is only an ellipsis
+             fails. Use it when operators matter (security traces).
+--require-source
+             every mapping with a `quote` or a `text` must cite a registered
+             repository; a missing, empty or unregistered `source` is a bad
+             reference instead of being skipped. A mapping marked
+             `unverified: true` is exempt and counted as `unverified`.
+             A trace element (a mapping with `role`) must cite lines
+             (`:<path>#L<a>`), and so must a quote, unless it quotes a
+             commit message or patch (`msg`, `diff`). A path citation must
+             be at the pinned commit itself; `msg`, `diff` and bare commit
+             citations may still name an ancestor.
+
+The checker proves that the cited lines exist and contain the quote
+(within 3 lines), not that they do what the surrounding text claims.
 """
 import argparse
 import os
@@ -43,10 +67,15 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from textnorm import norm, flat, split_ellipsis  # noqa: E402
 
+# Read the objects the pinned SHA names, not local `git replace` substitutes.
+os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--sources", required=True)
 ap.add_argument("--repos-dir", default="repos")
 ap.add_argument("--history-dir", default="extracted/repos/{slug}/history")
+ap.add_argument("--exact", action="store_true")
+ap.add_argument("--require-source", action="store_true")
 ap.add_argument("yaml", nargs="+")
 a = ap.parse_args()
 
@@ -107,14 +136,27 @@ SRC = re.compile(r"^\s*([\w.-]+)@([0-9a-fA-F]{7,40})"
                  r"(?::(\S+?)(?:#L(\d+)(?:-L?(\d+))?)?)?"
                  r"(?:\s+(msg|diff))?\s*$")
 HIST = re.compile(r"^\s*([\w.-]+)\s+history:(\S+\.csv)\s*$")
-stats = dict(facts=0, other_sources=0, quotes=0, bad_ref=0, quote_missing=0)
+stats = dict(facts=0, other_sources=0, unverified=0, quotes=0, bad_ref=0, quote_missing=0)
 problems = []
 
 
-def found(q, text):
+ELLIPSIS_EDGE = re.compile(r"^\s*(?:\.\.\.|…|\[…\]|\[\.\.\.\])\s*|\s*(?:\.\.\.|…|\[…\]|\[\.\.\.\])\s*$")
+
+
+def quote_pieces(q):
+    """The pieces of a quote that must occur; empty if nothing is checkable."""
+    if a.exact:
+        q = ELLIPSIS_EDGE.sub("", norm(q, casefold=False).strip('"'))
+        return [p for p in split_ellipsis(q) if p]
+    return [p for p in split_ellipsis(norm(q).strip('"').rstrip(".… ")) if len(p) > 3]
+
+
+def found(pieces, text):
+    if a.exact:
+        hay = norm(text, casefold=False)
+        return all(p in hay for p in pieces)
     hay = norm(text)
     hay_flat = re.sub(r"[\W_]", "", hay)
-    pieces = [p for p in split_ellipsis(norm(q).strip('"').rstrip(".… ")) if len(p) > 3]
     return all(p in hay or flat(p) in hay_flat for p in pieces)
 
 
@@ -123,7 +165,13 @@ def check(node, where):
     src = str(node.get("source", ""))
     slug = re.match(r"\s*([\w.-]+)", src)
     if not slug or slug.group(1) not in repos:
-        stats["other_sources"] += 1
+        if not a.require_source:
+            stats["other_sources"] += 1
+        elif node.get("unverified") is True:
+            stats["unverified"] += 1
+        else:
+            stats["bad_ref"] += 1
+            problems.append(f"{where}: no registered repository citation (source {src!r})")
         return
     h = HIST.match(src)
     if h:
@@ -144,6 +192,20 @@ def check(node, where):
         problems.append(f"{where}: {src!r}: {err}")
         return
     q = node.get("quote")
+    has_quote = isinstance(q, str) and bool(q.strip())
+    if a.require_source:
+        if "role" in node and not (path and lo):
+            stats["bad_ref"] += 1
+            problems.append(f"{where}: {src!r}: trace element cites no line")
+            return
+        if has_quote and not (path and lo) and part not in ("msg", "diff"):
+            stats["bad_ref"] += 1
+            problems.append(f"{where}: {src!r}: quote without a line range")
+            return
+        if path and not repos[slug][1].lower().startswith(rev.lower()):
+            stats["bad_ref"] += 1
+            problems.append(f"{where}: {src!r}: not the pinned commit {repos[slug][1][:12]}")
+            return
     if path:
         text = blob(slug, rev, path)
         if text is None:
@@ -164,17 +226,21 @@ def check(node, where):
         text = patch(slug, rev)
     else:
         text = None
-    if not isinstance(q, str) or not q.strip():
+    if not has_quote:
         return
     stats["quotes"] += 1
-    if text is None or not found(q, text):
+    pieces = quote_pieces(q)
+    if not pieces:
+        stats["quote_missing"] += 1
+        problems.append(f"{where}: quote has no piece {'' if a.exact else 'over 3 characters '}to check: {q[:90]!r}")
+    elif text is None or not found(pieces, text):
         stats["quote_missing"] += 1
         problems.append(f"{where}: quote not found in {src}: {q[:90]!r}")
 
 
 def walk(node, where):
     if isinstance(node, dict):
-        if "source" in node or "quote" in node:
+        if "source" in node or "quote" in node or (a.require_source and "text" in node):
             check(node, where)
         for k, v in node.items():
             walk(v, f"{where}.{k}")
