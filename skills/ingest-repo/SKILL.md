@@ -168,9 +168,11 @@ the check pass.**
 
 Quote matching falls back to letters and digits only (so quotes split
 across table cells match), which ignores operators. When operators matter,
-add `--exact`. `--require-source` makes every mapping with a `quote` or
-`text` cite a registered repository, unless it is marked `unverified: true`.
-The `fpva` skill uses both.
+add `--exact`: quotes then match case-sensitively and in full, every piece
+between ellipses included. `--require-source` makes every mapping with a
+`quote` or `text` cite a registered repository, unless it is marked
+`unverified: true`; trace elements and quotes must then cite lines, and
+line citations must be at the pinned commit. The `fpva` skill uses both.
 
 ### 7. Reconcile, propagate, commit
 

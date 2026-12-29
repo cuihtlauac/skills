@@ -13,13 +13,17 @@ empty components are refused and listed. Then:
 
 - files and directories that AI coding agents load as instructions or
   configuration (CLAUDE.md, AGENTS.md, .claude/, .mcp.json, .cursorrules,
-  ...), and those that steer the auditor's own tools (.ignore, .rgignore,
-  .semgrepignore, .bandit, ...), get a `.untrusted` suffix;
+  ...), and those that steer the auditor's own tools (.gitignore, .ignore,
+  .rgignore, .semgrepignore, .bandit, .pylintrc, .eslintrc, ...), get a
+  `.untrusted` suffix, shortened if the name would be too long;
 - every symbolic link becomes a regular file `<name>.symlink` holding the
   escaped link target, so reading the tree never follows a link;
 - submodules are listed, not exported;
-- a name that would collide with an existing one gets a `-<n>` suffix and
+- a name that would collide with an existing one, in the tree or on a
+  case- or normalisation-insensitive filesystem, gets a `-<n>` suffix and
   is listed, so nothing is overwritten;
+- an entry whose name or path is too long for the filesystem is listed as
+  not extracted, rather than failing the export;
 - execute bits are cleared and the whole tree is made read-only.
 
 It scans the first MAX_TEXT bytes of every file, every path, and every
@@ -27,8 +31,8 @@ commit message, author name and tag message reachable from REV, and lists:
 
 - invisible or direction-changing Unicode (bidi controls, zero-width and
   tag characters, line separators, variation-selector runs);
-- mixed-script words in source files (Cyrillic, Greek, Armenian, Cherokee
-  or fullwidth letters next to ASCII ones: homoglyphs);
+- mixed-script words (Cyrillic, Greek, Armenian, Cherokee or fullwidth
+  letters next to ASCII ones: homoglyphs), in every text file;
 - text that looks addressed to an AI reader. This is a regular
   expression: it misses rephrasings and has false positives. It finds
   leads; it is not a filter;
@@ -40,11 +44,13 @@ Excerpts are escaped (invisible characters as `<U+XXXX>`). Paths are git
 paths, ready to cite. The report goes to --report (default OUTDIR +
 ".quarantine.md", outside the tree), each section capped at --cap entries
 (default 200); the uncapped lists go to the same name with `.full.md`.
-Exit status 0 on success, 1 when the export failed (the partial tree is
-removed and the report says why). Needs Python >= 3.10 and git.
+Exit status 0 on success, 1 when the export failed or extracted nothing
+it could scan while rejecting entries (the partial tree is removed and the
+report says why). Needs Python >= 3.10 and git.
 Delete the tree with `chmod -R u+w OUTDIR && rm -rf OUTDIR`.
 """
 import argparse
+import errno
 import os
 import re
 import shutil
@@ -65,11 +71,16 @@ AGENT_AND_TOOL_NAMES = {
     # files that make the auditor's own tools skip or trust code
     ".ignore", ".rgignore", ".semgrepignore", ".semgrep.yml", ".semgrep.yaml",
     ".bandit", ".snyk", ".trivyignore", ".pre-commit-config.yaml",
-    ".gitattributes", ".gitmodules", ".semgrep", ".codeql",
+    ".gitattributes", ".gitmodules", ".gitignore", ".semgrep", ".codeql",
+    # analyser configuration found by name, which can run code (pylint
+    # init-hook, eslint's JavaScript configs, mypy plugins)
+    ".pylintrc", "pylintrc", ".eslintrc", ".eslintrc.js", ".eslintrc.cjs",
+    ".eslintrc.json", ".eslintrc.yml", ".eslintrc.yaml", "eslint.config.js",
+    "eslint.config.mjs", "eslint.config.cjs", "mypy.ini", ".flake8",
     # editor and container configuration that can run commands
     ".devcontainer", ".vscode", ".idea",
 }
-AGENT_AND_TOOL_SUFFIXES = (".prompt.md", ".instructions.md", ".mdc")
+AGENT_AND_TOOL_SUFFIXES = (".prompt.md", ".instructions.md", ".agent.md", ".mdc")
 
 _VS = "︀-️\U000e0100-\U000e01ef"
 INVISIBLE = re.compile(
@@ -82,16 +93,6 @@ INVISIBLE = re.compile(
 
 CONFUSABLE = "Ͱ-ϿЀ-ԯ԰-֏Ꭰ-᏿！-～"
 MIXED_SCRIPT = re.compile(f"[A-Za-z][{CONFUSABLE}]|[{CONFUSABLE}][A-Za-z]")
-CODE_EXT = {
-    "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "m", "mm", "go", "rs",
-    "py", "pyi", "rb", "js", "mjs", "cjs", "ts", "tsx", "jsx", "java", "kt",
-    "kts", "scala", "cs", "fs", "swift", "php", "pl", "pm", "sh", "bash", "zsh",
-    "ps1", "lua", "ml", "mli", "hs", "erl", "ex", "exs", "clj", "sql", "r",
-    "jl", "dart", "vue", "svelte", "groovy", "gradle", "tf", "nix", "zig", "v",
-    "sv", "vhd", "asm", "s", "cmake", "mk",
-}
-CODE_NAMES = {"makefile", "dockerfile", "rakefile", "gemfile", "jenkinsfile",
-              "cmakelists.txt", "build", "build.bazel", "workspace"}
 MEDIA_EXT = {"png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico",
              "heic", "avif", "pdf"}
 
@@ -119,6 +120,37 @@ MAX_TEXT = 4 * 1024 * 1024
 # pinned ones.
 GIT_ENV = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
 CHUNK = 1 << 20
+NAME_MAX = 255
+
+
+def fit(name: str, suffix: str) -> str:
+    """name + suffix, the name shortened (marked "~") to fit NAME_MAX bytes."""
+    b = name.encode("utf-8", "surrogateescape")
+    room = NAME_MAX - len(suffix.encode()) - 1
+    if len(b) + len(suffix.encode()) <= NAME_MAX:
+        return name + suffix
+    return b[:room].decode("utf-8", "surrogateescape") + "~" + suffix
+
+
+def read_object(cat, obj: str):
+    """(type, raw bytes) of one object, read length-prefixed from cat-file --batch."""
+    cat.stdin.write(obj.encode() + b"\n")
+    cat.stdin.flush()
+    header = cat.stdout.readline().split()
+    if len(header) < 3:
+        raise RuntimeError(f"cat-file: unexpected header {header!r} for {obj}")
+    size = int(header[2])
+    data = cat.stdout.read(size)
+    if len(data) != size:
+        raise RuntimeError(f"cat-file: short read for {obj}")
+    cat.stdout.read(1)
+    return header[1].decode(), data
+
+
+def split_object(data: bytes):
+    """Header lines and message of a commit or tag object."""
+    head, _, msg = data.partition(b"\n\n")
+    return head.split(b"\n"), msg
 
 
 def escape(s: str, limit: int = 160) -> str:
@@ -153,11 +185,6 @@ def bad_component(c: str) -> str | None:
     return None
 
 
-def is_code(path: str) -> bool:
-    name = path.rsplit("/", 1)[-1].lower()
-    return name in CODE_NAMES or ("." in name and name.rsplit(".", 1)[1] in CODE_EXT)
-
-
 def lines_of(text: str):
     """Split on LF only, as git and check_refs.py count lines."""
     for n, line in enumerate(text.split("\n"), 1):
@@ -182,9 +209,10 @@ class Quarantine:
     def free(self, qdir: str, name: str, git_path: str) -> str:
         """A name in qdir not used in the tree or by an earlier write."""
         cand, n = name, 0
-        while (p := os.path.join(qdir, cand) if qdir else cand) in self.written or p in self.git_paths:
+        while (p := os.path.join(qdir, cand) if qdir else cand) in self.written or p in self.git_paths \
+                or os.path.lexists(os.path.join(self.out, p)):
             n += 1
-            cand = f"{name}-{n}"
+            cand = fit(name, f"-{n}")
         if n:
             self.add("collisions", (git_path, os.path.join(qdir, cand) if qdir else cand))
         return cand
@@ -200,8 +228,11 @@ class Quarantine:
         name = parts[-1]
         git_dir = "/".join(parts)
         if is_agent_or_tool(name):
-            q = self.free(parent, name + ".untrusted", git_dir + "/")
+            q = self.free(parent, fit(name, ".untrusted"), git_dir + "/")
             self.add("renamed", (git_dir + "/", (os.path.join(parent, q) if parent else q) + "/"))
+        elif os.path.lexists(os.path.join(self.out, parent, name)):
+            # another git directory already lands here (case or normalisation folding)
+            q = self.free(parent, name, git_dir + "/")
         else:
             q = name
         qd = os.path.join(parent, q) if parent else q
@@ -210,18 +241,21 @@ class Quarantine:
         return qd
 
     # ---- scanning
-    def scan_text(self, where: str, text: str, code: bool):
+    def scan_text(self, where: str, text: str):
+        ls, hit = [], []
         for n, line in lines_of(text):
             if INVISIBLE.search(line.lstrip("﻿") if n == 1 else line):
                 self.add("invisible", (where, n, escape(line)))
-            if code and MIXED_SCRIPT.search(line):
+            if MIXED_SCRIPT.search(line):
                 self.add("mixed", (where, n, escape(line)))
-            if INJECTION.search(line):
+            h = bool(INJECTION.search(line))
+            if h:
                 self.add("injection", (where, n, escape(line)))
+            ls.append(line)
+            hit.append(h)
         # phrases split over two lines
-        ls = [line for _, line in lines_of(text)]
         for i in range(len(ls) - 1):
-            if not INJECTION.search(ls[i]) and not INJECTION.search(ls[i + 1]) \
+            if not hit[i] and not hit[i + 1] \
                     and INJECTION.search(ls[i].strip() + " " + ls[i + 1].strip()):
                 self.add("injection", (where, i + 1, escape(ls[i] + " ⏎ " + ls[i + 1])))
 
@@ -251,48 +285,52 @@ class Quarantine:
             if "�" in text and b"\xef\xbf\xbd" not in head:
                 reasons.append("invalid UTF-8, decoded with replacement")
         self.scanned += 1
-        self.scan_text(path, text, is_code(path))
+        self.scan_text(path, text)
         if reasons:
             self.add("not_scanned", (path, "; ".join(reasons)))
 
     def scan_path(self, path: str):
         if INVISIBLE.search(path) or INJECTION.search(path) or MIXED_SCRIPT.search(path) \
-                or any(ord(c) < 32 or ord(c) == 127 for c in path):
+                or any(ord(c) < 32 or ord(c) == 127 or "\udc80" <= c <= "\udcff" for c in path):
+            # lone surrogates are bytes that are not UTF-8 (escaped as <U+DCxx>)
             self.add("paths", (path, escape(path, 300)))
 
     def scan_history(self):
-        fmt = "%H%x00%an%x00%ae%x00%B%x1e"
-        p = subprocess.Popen(["git", "-C", self.clone, "log", "--no-show-signature",
-                              f"--format={fmt}", self.sha], stdout=subprocess.PIPE, env=GIT_ENV)
-        buf = b""
-        for chunk in iter(lambda: p.stdout.read(CHUNK), b""):
-            buf += chunk
-            *records, buf = buf.split(b"\x1e")
-            for rec in records:
-                self.scan_commit(rec)
-        if buf.strip():
-            self.scan_commit(buf)
-        p.wait()
+        """Commit and tag objects, read length-prefixed: no separator in a
+        message can hide what follows it."""
+        commits = subprocess.run(["git", "-C", self.clone, "rev-list", self.sha],
+                                 capture_output=True, check=True, env=GIT_ENV).stdout.split()
         tags = subprocess.run(
             ["git", "-C", self.clone, "for-each-ref", "--merged", self.sha,
-             "--format=%(refname:short)%00%(taggername)%00%(contents)%1e", "refs/tags"],
-            capture_output=True, env=GIT_ENV).stdout
-        for rec in tags.split(b"\x1e"):
-            if rec.strip():
-                name, tagger, body = (rec.strip(b"\n").split(b"\0") + [b"", b""])[:3]
-                self.scan_record(f"tag {name.decode('utf-8', 'replace')}",
-                                 tagger.decode("utf-8", "replace") + "\n" + body.decode("utf-8", "replace"))
+             "--format=%(objectname) %(refname:short)", "refs/tags"],
+            capture_output=True, check=True, env=GIT_ENV).stdout.decode("utf-8", "replace").splitlines()
+        cat = subprocess.Popen(["git", "-C", self.clone, "cat-file", "--batch"],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=GIT_ENV)
+        try:
+            for c in commits:
+                kind, data = read_object(cat, c.decode())
+                if kind == "commit":
+                    self.scan_object(f"{c.decode()[:12]} msg", data, (b"author ", b"committer "))
+            for line in tags:
+                obj, _, name = line.partition(" ")
+                self.scan_record(f"tag name {name}", name)
+                kind, data = read_object(cat, obj)
+                if kind == "tag":
+                    self.scan_object(f"tag {name}", data, (b"tagger ",))
+        finally:
+            cat.stdin.close()
+            cat.wait()
 
-    def scan_commit(self, rec: bytes):
-        fields = rec.strip(b"\n").split(b"\0")
-        if len(fields) < 4:
-            return
-        sha, an, ae, body = (f.decode("utf-8", "replace") for f in fields[:4])
-        self.scan_record(f"{sha[:12]} msg", f"{an} <{ae}>\n{body}")
+    def scan_object(self, where: str, data: bytes, people: tuple):
+        head, msg = split_object(data)
+        who = [h.split(b" ", 1)[1] for h in head if h.startswith(people)]
+        text = b"\n".join(who + [msg]).decode("utf-8", "replace")
+        self.scan_record(where, text)
 
     def scan_record(self, where: str, text: str):
         for n, line in lines_of(text):
-            if INVISIBLE.search(line) or INJECTION.search(line):
+            if INVISIBLE.search(line) or INJECTION.search(line) \
+                    or any(ord(c) < 32 and c != "\t" for c in line):
                 self.add("history", (where, n, escape(line)))
 
     # ---- export
@@ -343,6 +381,10 @@ class Quarantine:
         cat.stdout.read(1)
         return head, size
 
+    def skip_blob(self, cat, obj):
+        """Keep the cat-file stream aligned when a blob is not written."""
+        self.read_blob(cat, obj, None)
+
     def export_one(self, cat, mode, kind, obj, path):
         self.scan_path(path)
         parts = path.split("/")
@@ -358,32 +400,44 @@ class Quarantine:
             return
         qdir = self.qdir_of(parts[:-1])
         name = parts[-1]
-        if mode == "120000":
-            target, _ = self.read_blob(cat, obj, None)
-            q = self.free(qdir, name + ".symlink", path)
+        try:
+            if mode == "120000":
+                target, _ = self.read_blob(cat, obj, None)
+                q = self.free(qdir, fit(name, ".symlink"), path)
+                rel = os.path.join(qdir, q) if qdir else q
+                dest = os.path.join(self.out, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                t = escape(target.decode("utf-8", "replace"), 4096)
+                with open(dest, "x", encoding="utf-8") as fh:
+                    fh.write(f"symbolic link to: {t}\n")
+                self.written.add(rel)
+                self.add("symlinks", (path, t, rel))
+                return
+            renamed = is_agent_or_tool(name)
+            if renamed:
+                q = self.free(qdir, fit(name, ".untrusted"), path)
+            else:
+                plain = os.path.join(qdir, name) if qdir else name
+                q = name if plain not in self.written and not os.path.lexists(os.path.join(self.out, plain)) \
+                    else self.free(qdir, name, path)
             rel = os.path.join(qdir, q) if qdir else q
             dest = os.path.join(self.out, rel)
+            if not os.path.realpath(dest).startswith(self.out + os.sep):
+                self.add("rejected", (path, "resolves outside the tree"))
+                return
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            t = escape(target.decode("utf-8", "replace"), 4096)
-            with open(dest, "w", encoding="utf-8") as fh:
-                fh.write(f"symbolic link to: {t}\n")
-            self.written.add(rel)
-            self.add("symlinks", (path, t, rel))
+            # "x": never truncate a file already there, whatever the filesystem folds
+            with open(dest, "xb") as fh:
+                head, size = self.read_blob(cat, obj, fh)
+        except OSError as e:
+            if e.errno != errno.ENAMETOOLONG:
+                raise
+            if mode != "120000":
+                self.skip_blob(cat, obj)
+            self.add("rejected", (path, f"name or path too long for this filesystem ({e.strerror})"))
             return
-        if is_agent_or_tool(name):
-            q = self.free(qdir, name + ".untrusted", path)
-            self.add("renamed", (path, os.path.join(qdir, q) if qdir else q))
-        else:
-            q = name if (os.path.join(qdir, name) if qdir else name) not in self.written \
-                else self.free(qdir, name, path)
-        rel = os.path.join(qdir, q) if qdir else q
-        dest = os.path.join(self.out, rel)
-        if not os.path.realpath(dest).startswith(self.out + os.sep):
-            self.add("rejected", (path, "resolves outside the tree"))
-            return
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with open(dest, "wb") as fh:
-            head, size = self.read_blob(cat, obj, fh)
+        if renamed:
+            self.add("renamed", (path, rel))
         self.written.add(rel)
         self.scan_blob(path, head, size)
 
@@ -408,7 +462,7 @@ SECTIONS = [
      lambda x: f"`{escape(x[0])}` → `{escape(x[1])}`"),
     ("not_scanned", "Files not fully scanned", lambda x: f"`{escape(x[0])}`: {x[1]}"),
     ("invisible", "Lines with invisible or bidi Unicode", lambda x: f"`{escape(x[0])}:{x[1]}`: `{x[2]}`"),
-    ("mixed", "Mixed-script words in source files (homoglyphs)",
+    ("mixed", "Mixed-script words (homoglyphs)",
      lambda x: f"`{escape(x[0])}:{x[1]}`: `{x[2]}`"),
     ("injection", "Lines that look addressed to an AI reader (regex leads; `:?` = inside a binary file)",
      lambda x: f"`{escape(x[0])}:{x[1] or '?'}`: `{x[2]}`"),
@@ -450,7 +504,8 @@ def main() -> None:
     ap.add_argument("--cap", type=int, default=200)
     a = ap.parse_args()
 
-    out = os.path.abspath(a.outdir)
+    # realpath: a symlinked parent (macOS /tmp) must not make every file look outside the tree
+    out = os.path.realpath(a.outdir)
     if os.path.lexists(out):
         sys.exit(f"{out} exists; quarantine into a fresh directory")
     report = a.report or out.rstrip("/") + ".quarantine.md"
@@ -463,6 +518,8 @@ def main() -> None:
     q = Quarantine(a.clone, sha, out)
     try:
         q.run()
+        if q.scanned == 0 and not q.sections["not_scanned"] and q.sections["rejected"]:
+            raise RuntimeError("no file could be extracted and scanned; see the rejected entries")
         q.scan_history()
         q.lock()
     except (subprocess.CalledProcessError, OSError, RuntimeError, ValueError) as e:

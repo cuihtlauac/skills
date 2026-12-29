@@ -4,9 +4,12 @@
 
 Run `ingest-repo`'s `check_refs.py` with `--exact --require-source`. Then
 every mapping with a `source`, `quote` or `text` must cite the registered
-repository at the pinned commit, abbreviated to 12 hex digits. The path,
-the lines and the commit must exist, and any `quote` must occur, operators
-included, within 3 lines of the citation. Two exceptions:
+repository at the pinned commit, abbreviated to 12 hex digits. Every trace
+element, and every `quote` outside a commit message or patch, cites lines
+(`:<path>#L<a>-<b>`), at the pinned commit itself. The path, the lines and
+the commit must exist, and any `quote` must occur, operators and case
+included, every piece between ellipses, within 3 lines of the citation.
+Two exceptions:
 
 - a mapping marked `unverified: true` (an external hop, see
   evaluation.md) is counted apart;

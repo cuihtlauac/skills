@@ -39,6 +39,9 @@ import sys
 import unicodedata
 from datetime import date
 
+# Read the objects the pinned SHA names, not local `git replace` substitutes.
+os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+
 ap = argparse.ArgumentParser()
 ap.add_argument("clone")
 ap.add_argument("rev")

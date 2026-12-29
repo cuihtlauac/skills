@@ -1,6 +1,7 @@
 """Text normalisation shared by the checkers.
 
-NFKC, lower case, typographic quotes made ASCII, whitespace collapsed.
+NFKC, lower case (unless casefold=False), typographic quotes made ASCII,
+whitespace collapsed.
 `flat` keeps only letters and digits, to match across table splits.
 """
 import re
@@ -10,8 +11,11 @@ _QUOTES = str.maketrans({"’": "'", "‘": "'", "«": '"', "»": '"',
                          "“": '"', "”": '"'})
 
 
-def norm(s: str) -> str:
-    s = unicodedata.normalize("NFKC", s).lower().translate(_QUOTES)
+def norm(s: str, casefold: bool = True) -> str:
+    s = unicodedata.normalize("NFKC", s)
+    if casefold:
+        s = s.lower()
+    s = s.translate(_QUOTES)
     return re.sub(r"[\s\x1c-\x1f]+", " ", s).strip()
 
 

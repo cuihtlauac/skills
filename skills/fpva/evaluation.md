@@ -51,10 +51,15 @@ paper's Condor study shows why: of the 15 serious vulnerabilities FPVA had
 found, Fortify reported 6 and Coverity 1. Everything the tools found was
 a simple implementation bug, and they buried it in false positives. Run
 only tools that do not build or execute the target, on the quarantine,
-with your own rules and configuration, never the target's: the quarantine
-has renamed its tool configuration and ignore files. Use their output as
-leads to place on the paths of the plan. A tool hit is a finding only once
-it has a trace.
+with your own rules and configuration, never the target's. Run each one
+from the audit directory, never with the quarantine as working directory,
+with an explicit configuration file and configuration discovery turned
+off (`pylint --rcfile`, `eslint --no-config-lookup`, `mypy --config-file`,
+`semgrep --config`). The quarantine renames the tool configuration files
+it knows, but sections of `pyproject.toml`, `setup.cfg` and `package.json`
+are read by name and cannot be renamed. Use their output as leads to place
+on the paths of the plan. A tool hit is a finding only once it has a
+trace.
 
 ## The trace: how a finding is established
 
@@ -130,7 +135,9 @@ left out and why.
 Use the `fpva-reader` agent (hostile-input.md). Give it:
 
 - one path or component;
-- the quarantine path and its quarantine report, and the pinned commit;
+- the quarantine path, the renaming table of its quarantine report (the
+  "renamed", "Symbolic links", "Submodules" and "Name collisions"
+  sections, not the sections of flagged text), and the pinned commit;
 - the relevant rows of `assessment.md`;
 - the citation format `<slug>@<pin12>:<path>#L<a>-<b>`, with git paths;
 - the contents of this file and of hostile-input.md, pasted into the

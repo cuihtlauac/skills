@@ -13,8 +13,12 @@ over --big lines). Only reads the repository; every path is as of REV.
 import argparse
 import collections
 import fnmatch
+import os
 import re
 import subprocess
+
+# Read the objects the pinned SHA names, not local `git replace` substitutes.
+os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("clone")
