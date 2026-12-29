@@ -143,15 +143,21 @@ problems = []
 ELLIPSIS_EDGE = re.compile(r"^\s*(?:\.\.\.|…|\[…\]|\[\.\.\.\])\s*|\s*(?:\.\.\.|…|\[…\]|\[\.\.\.\])\s*$")
 
 
-def found(q, text):
+def quote_pieces(q):
+    """The pieces of a quote that must occur; empty if nothing is checkable."""
+    if a.exact:
+        q = ELLIPSIS_EDGE.sub("", norm(q, casefold=False).strip('"'))
+        return [p for p in split_ellipsis(q) if p]
+    return [p for p in split_ellipsis(norm(q).strip('"').rstrip(".… ")) if len(p) > 3]
+
+
+def found(pieces, text):
     if a.exact:
         hay = norm(text, casefold=False)
-        pieces = split_ellipsis(ELLIPSIS_EDGE.sub("", norm(q, casefold=False).strip('"')))
-        return bool(pieces) and all(p and p in hay for p in pieces)
+        return all(p in hay for p in pieces)
     hay = norm(text)
     hay_flat = re.sub(r"[\W_]", "", hay)
-    pieces = [p for p in split_ellipsis(norm(q).strip('"').rstrip(".… ")) if len(p) > 3]
-    return bool(pieces) and all(p in hay or flat(p) in hay_flat for p in pieces)
+    return all(p in hay or flat(p) in hay_flat for p in pieces)
 
 
 def check(node, where):
@@ -223,7 +229,11 @@ def check(node, where):
     if not has_quote:
         return
     stats["quotes"] += 1
-    if text is None or not found(q, text):
+    pieces = quote_pieces(q)
+    if not pieces:
+        stats["quote_missing"] += 1
+        problems.append(f"{where}: quote has no piece {'' if a.exact else 'over 3 characters '}to check: {q[:90]!r}")
+    elif text is None or not found(pieces, text):
         stats["quote_missing"] += 1
         problems.append(f"{where}: quote not found in {src}: {q[:90]!r}")
 
