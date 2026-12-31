@@ -1,6 +1,6 @@
 ---
 name: upstream-contrib
-description: Contribute bug reports and fixes to open-source projects the user does not maintain, through a review loop that ends with filing upstream, wherever it takes contributions (GitHub, GitLab, Forgejo, Tangled, Gerrit, SourceHut, Bugzilla, mailing lists, email). Covers the project profile (where and how it takes issues and changes, its contributing and AI policies, the style of its merged changes and addressed issues, its maintainers' expertise, which reviewers take on), choosing between a change alone and an issue plus fix, drafting in the maintainers' register, fix branches on the user's remote (tests, then fix), Fable reviews, and a "contrib queue" artifact whose database is the state every machine and session shares. Use when the user reports or fixes a bug in someone else's project, or asks to draft, review, reword, file or track an upstream issue, PR, MR, Gerrit change, patch series, mail report or comment, mentions the contrib queue, or a turn starts with a request from a queue page.
+description: Contribute bug reports and fixes to open-source projects the user does not maintain, through a review loop that ends with filing upstream, wherever it takes contributions (GitHub, GitLab, Forgejo, Tangled, Gerrit, SourceHut, Bugzilla, mailing lists, email). Covers the project profile (where and how it takes issues and changes, its contributing and AI policies, the style of its merged changes and addressed issues, its maintainers' expertise, which reviewers take on), choosing between a change alone and an issue plus fix, drafting in the maintainers' register, fix branches on the user's remote (tests, then fix), Fable reviews, and a "contrib queue" artifact whose database is the state every machine and session shares. Use when the user reports or fixes a bug in someone else's project, or asks to draft, review, reword, file or track an upstream issue, PR, MR, Gerrit change, patch series, mail report or comment, mentions the contrib queue or the contrib dashboard, or a turn starts with a request from a queue page.
 ---
 
 # Contributing upstream
@@ -32,8 +32,12 @@ Other files here:
 - `queue.md`: the queue artifact (data model, sync, requests from the page,
   several machines). Read it before touching the queue.
 - `queue.html`: the queue page to publish for a new queue.
+- `dashboard.md`: the dashboard over all the queues (data model, refreshing
+  a queue's row, creating it).
+- `dashboard.html`: the dashboard page to publish when there is none.
 - `scripts/branch_changes.py`: a branch's commits and diff as the queue's
   `changes` field.
+- `scripts/queue_summary.py`: a queue's documents as its dashboard row.
 - `scripts/queue_name.py`: a fresh name for a new queue, a tributary picked
   at random.
 
@@ -47,6 +51,7 @@ these are shared, so only these hold state:
 | Profile, status, order, drafts, notes, requests, branch heads | the queue artifact's database |
 | Code | branches on the user's remote (`fork`): a fork on the forge, or for Gerrit and mail a repository the user owns |
 | What is public | upstream: its repository (`origin`), tracker, review system or mailing list |
+| The overview of every queue | the dashboard artifact's database: copies, refreshed from the queues, never the source |
 | This process | this skill (the user's skills repo) |
 
 Not shared: the scratchpad, worktrees, local branches, toolchains, and
@@ -81,6 +86,10 @@ Claude's memory directory. So:
    maintainer reviews and comments first.
 6. List open requests from the page, oldest first, and work them
    (`queue.md`, "Requests from the page").
+
+When the work on a queue is done, refresh its row on the dashboard
+(`dashboard.md`). If the user names no project ("what's waiting for me?",
+"show my queues"), refresh the whole dashboard and give its link.
 
 ## Issue, PR, or both
 

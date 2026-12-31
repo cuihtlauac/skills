@@ -54,7 +54,8 @@ projects.
   named after a tributary picked at random, whose shared
   database holds the profile and the work, for every machine and
   session, with a GitHub-like draft and diff view and a box that sends
-  requests from the page to a Claude session.
+  requests from the page to a Claude session, and a "contrib dashboard"
+  page over all the queues: what is to review, ready to file or upstream.
 
 ## Layout
 

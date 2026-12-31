@@ -34,6 +34,7 @@ link; without it the page assumes GitHub.
 | `groups` | `[{id, title, note, repo?}]` in display order, e.g. `prep` (issue comments), `batch1`, `batch2`; `repo` when the group's steps go to another repository of the same project (fills `{repo}` in the `forge` templates) |
 | `externals` | `[{label, text}]`: dependencies on other people's PRs, shown as a warning band |
 | `notes` | `[string]`: reminders at the bottom |
+| `dashboard` | link to the contrib dashboard (`dashboard.md`), shown under the heading beside the link to the upstream project (`meta/profile.url`, or the GitHub repository) |
 | `syncedAt` | ms timestamp of the last full sync with upstream |
 
 `steps/sNN` (one per item; see "Identifiers" for how ids are given)
@@ -168,6 +169,7 @@ profile's `channels` section (`forges.md` for where to start):
    report, then fix the queue to match upstream.
 5. Set `meta/queue.syncedAt`. Report what changed in a few lines: new
    reviews and comments first, they are what the user acts on.
+6. Refresh the queue's row on the dashboard (`dashboard.md`).
 
 ## Requests from the page
 
@@ -262,7 +264,9 @@ a one-sentence `description`, and
 
 as `capabilities`; then derive the profile (`profile.md`, `forge` and
 `channels` included) and write `meta/profile`, `meta/queue` (with `name`,
-`title` and `schema: 2`) and the steps in one `batch`.
+`title`, `schema: 2` and `dashboard`) and the steps in one `batch`. Then add
+the queue to the dashboard, which is created first if there is none
+(`dashboard.md`).
 Check once: `ArtifactData list` of `steps`, and the same with `as_level:
 "view"` returns the rows, but a write with `as_level: "interact"` is
 refused (one at `"view"` never reaches the rules: the tool refuses it
@@ -294,15 +298,20 @@ session, before any other write to that queue:
    rename it to `upstream` (`{"__delete__": true}` on `gh`). Also write
    `meta/profile` (`forge`, `channels`, and the other sections if
    missing; without `if_version` when it does not exist yet) and
-   `meta/queue`. The
-   queue document gets `name`, `schema: 2`, and anything the old page had
-   hard-coded (groups, externals, notes). Make `notes` an array of
+   `meta/queue`. The queue document gets `name`, `schema: 2`,
+   `dashboard`, and anything the old page had hard-coded (groups,
+   externals, notes). Make `notes` an array of
    strings, not one string. Set a `title` that differs from "<Project>
    contrib queue · <Name>" (it says "PR queue", or lacks the name) to
    that, since it overrides the page's heading. Steps keep their other
    fields.
-7. Tell the user what changed: the name if new, the boxes unticked, the
-   channel recorded.
+7. Add the queue to the dashboard (`dashboard.md`), and tell the user
+   what changed: the name if new, the boxes unticked, the channel recorded.
+
+A `schema: 2` queue without `meta/queue.dashboard` predates the links under
+the heading: republish `queue.html` to it (step 5), set `dashboard`, set
+`meta/profile.url` when the project is not on GitHub, and add the queue to
+the dashboard.
 
 Batches of work are groups in a queue. When every step of a group is merged
 or closed, say so and let the user decide whether to delete those steps;
