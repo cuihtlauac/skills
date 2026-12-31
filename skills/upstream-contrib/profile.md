@@ -31,6 +31,7 @@ other fields are plain values; `forge` and `edited` are objects.
 | :--- | :--- |
 | `project` | short name used in titles ("Catala") |
 | `repo`, `fork`, `base` | the upstream repository as its forge names it (`Owner/repo`, `group/sub/repo`, a Gerrit project), the user's remote, the main branch |
+| `url` | https link to the project's page, shown at the top of the queue and on the dashboard. Optional on GitHub, where it is worked out from `repo`; elsewhere give the repository's page, or the project's site when it has no repository |
 | `forge` | the page's view of the channels: names, notation, link templates (`forges.md`) |
 | `channels` | where issues and changes go, the accounts and set-up they need, and the checked commands to file, search, read, revise and sync there |
 | `derivedAt` | ms timestamp |
@@ -59,8 +60,8 @@ Find where issues and where changes go, and how (`forges.md`, "Finding
 the channels"). Check every command on this project before recording it:
 run the CLI's `--help` and read one existing issue and one existing change
 with it. Then write `channels` with commands, accounts, set-up, notation
-and markup. Also write `forge` from the matching `forges.md` section,
-with this project's hosts and paths in its templates.
+and markup. Off GitHub, write `url`. Also write `forge` from the matching
+`forges.md` section, with this project's hosts and paths in its templates.
 
 The samples below use GitHub's commands. On another channel, use the
 read and search commands of `channels`. Where a channel has no corpus to

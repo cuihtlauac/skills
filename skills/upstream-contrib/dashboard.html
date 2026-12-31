@@ -1,0 +1,225 @@
+<title>Contrib dashboard</title>
+<meta name="claude:search" content="A dashboard over every contrib queue: one row per upstream project, with a bar showing how many of its issues, changes and comments are to draft, to review, ready to file, upstream or done. A row opens to list its steps, and links to the queue and to the project. Buttons filter all queues by stage. Counts are as of the date each row shows.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap">
+<style>
+/* Same tokens and type as queue.html: the dashboard is the queues' front page. */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #1b2330;
+  --muted: #5b6676;
+  --line: #d9dee6;
+  --accent: #2f5d8a;
+  --accent-soft: #e6eef7;
+  --ok: #2d7a4f;
+  --ok-soft: #e3f2e9;
+  --warn: #9a5b00;
+  --warn-soft: #fbf0dc;
+  --bad: #b42318;
+  --font-display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161c; --surface: #1a2029; --ink: #e4e8ee; --muted: #9aa5b4; --line: #2c3542;
+    --accent: #8fb6de; --accent-soft: #1f2d3d; --ok: #7cc79b; --ok-soft: #18291f;
+    --warn: #e2b267; --warn-soft: #2d2415; --bad: #f08a7e; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161c; --surface: #1a2029; --ink: #e4e8ee; --muted: #9aa5b4; --line: #2c3542;
+  --accent: #8fb6de; --accent-soft: #1f2d3d; --ok: #7cc79b; --ok-soft: #18291f;
+  --warn: #e2b267; --warn-soft: #2d2415; --bad: #f08a7e; color-scheme: dark;
+}
+/* Stage colours, on top of the shared tokens. */
+:root { --s-draft: var(--muted); --s-review: var(--warn); --s-ready: var(--bad); --s-upstream: var(--accent); --s-done: var(--ok); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5; }
+main { max-width: 860px; margin: 0 auto; padding-block: 32px 64px; display: flex; flex-direction: column; gap: 20px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: 34px; line-height: 1.15; margin: 0; }
+h2 { font-family: var(--font-display); font-weight: 600; font-size: 21px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; }
+h2 small { font-family: var(--font-body); font-size: 14px; font-weight: 400; color: var(--muted); }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#status { margin: 0; color: var(--muted); }
+#status:empty { display: none; }
+#status.err { color: var(--warn); }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.filters button { font: inherit; font-size: 14px; min-height: 40px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 20px;
+  background: var(--surface); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.filters button:hover { border-color: var(--accent); }
+.filters button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--c); }
+.draft { --c: var(--s-draft); } .review { --c: var(--s-review); } .ready { --c: var(--s-ready); }
+.upstream { --c: var(--s-upstream); } .done { --c: var(--s-done); }
+#queues { display: flex; flex-direction: column; gap: 12px; }
+article { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+.links { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; }
+.links a { overflow-wrap: anywhere; }
+.bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.bar i { background: var(--c); min-width: 4px; }
+.counts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.counts span { display: inline-flex; align-items: center; gap: 6px; }
+.counts .asked { color: var(--warn); }
+summary { cursor: pointer; font-size: 14px; font-weight: 500; color: var(--accent); }
+.steps { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; }
+.steps li { display: grid; grid-template-columns: 2.6em minmax(0, 1fr) auto; gap: 2px 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.steps code { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); padding-top: 2px; }
+.steps b { font-weight: 500; overflow-wrap: anywhere; }
+.steps .stage { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.steps p { grid-column: 2 / -1; margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 480px) { h1 { font-size: 28px; } article { padding: 12px; }
+  .steps li { grid-template-columns: 2.6em minmax(0, 1fr); } .steps .stage { grid-column: 2; } }
+</style>
+
+<main>
+  <h1>Contrib dashboard</h1>
+  <div class="filters" id="filters" role="group" aria-label="Show steps by stage"></div>
+  <p id="status" role="status">Loading the queues…</p>
+  <div id="queues"></div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  // Stages in the order a step goes through them; scripts/queue_summary.py computes them.
+  var STAGES = [["draft", "To draft"], ["review", "To review"], ["ready", "Ready to file"], ["upstream", "Upstream"], ["done", "Done"]];
+  var LABEL = {}; STAGES.forEach(function (s) { LABEL[s[0]] = s[1]; });
+  var KIND = { issue: "issue", pr: "change", comment: "comment" };
+  var data = {}, rows = {}, opened = {}, filter = "";
+  var statusEl = document.getElementById("status"), list = document.getElementById("queues"), bar = document.getElementById("filters");
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function str(v) { return typeof v === "string" ? v : ""; }
+  function nat(v) { var n = Number(v); return Number.isInteger(n) && n > 0 ? n : 0; }
+  function link(url, text) {
+    if (!/^https:\/\//.test(str(url))) return null;
+    var a = el("a", null, text); a.href = url; a.target = "_blank"; a.rel = "noopener"; return a;
+  }
+  function day(ms) {
+    var n = Number(ms);
+    return n ? new Date(n).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
+  }
+  function count(d, stage) { return nat(d.counts && d.counts[stage]); }
+  function yours(d) { return count(d, "review") + count(d, "ready"); }
+  function dot() { var i = el("i", "dot"); i.setAttribute("aria-hidden", "true"); return i; }
+  function many(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+
+  function fillFilters() {
+    var ids = Object.keys(data), all = 0;
+    STAGES.forEach(function (s) {
+      var n = ids.reduce(function (t, id) { return t + count(data[id], s[0]); }, 0);
+      all += n; buttons[s[0]].num.textContent = n;
+    });
+    buttons[""].num.textContent = all;
+  }
+  var buttons = {};
+  [["", "All steps"]].concat(STAGES).forEach(function (s) {
+    var b = el("button", s[0]); b.type = "button"; b.id = "filter-" + (s[0] || "all");
+    b.setAttribute("aria-pressed", String(s[0] === filter));
+    if (s[0]) b.append(dot());
+    var num = el("b", null, "0");
+    b.append(el("span", null, s[1]), num);
+    b.addEventListener("click", function () {
+      filter = s[0];
+      Object.keys(buttons).forEach(function (k) { buttons[k].el.setAttribute("aria-pressed", String(k === filter)); });
+      Object.keys(rows).forEach(fill); arrange();
+    });
+    buttons[s[0]] = { el: b, num: num }; bar.append(b);
+  });
+
+  function stepRow(s) {
+    var stage = LABEL[s.stage] ? s.stage : "draft", li = el("li");
+    li.append(el("code", null, str(s.id)), el("b", null, str(s.title)));
+    var st = el("span", "stage " + stage); st.append(dot(), document.createTextNode(LABEL[stage])); li.append(st);
+    var bits = [KIND[s.kind] || "step"], ref = str(s.ref);
+    if (ref) bits.push(link(s.refUrl, ref) || ref);
+    if (str(s.state)) bits.push(s.state);
+    if (nat(s.comments)) bits.push(many(nat(s.comments), "comment"));
+    if (nat(s.reviews)) bits.push(many(nat(s.reviews), "review"));
+    if (str(s.dependsOn) && stage !== "done") bits.push("depends on " + s.dependsOn);
+    var p = el("p");
+    bits.forEach(function (b, i) { if (i) p.append(" · "); p.append(b); });
+    li.append(p);
+    return li;
+  }
+  function fill(id) {
+    var d = data[id], r = rows[id];
+    r.textContent = "";
+    var head = el("div", "head"), h = el("h2", null, str(d.project) || "Contrib queue");
+    if (str(d.name)) h.append(" ", el("small", null, d.name));
+    var links = el("div", "links");
+    [link(d.url, "Open the queue"), link(d.upstreamUrl, str(d.repo).indexOf("https://") === 0 || !str(d.repo) ? "Upstream project" : d.repo)]
+      .forEach(function (a) { if (a) links.append(a); });
+    head.append(h, links);
+    var strip = el("div", "bar"); strip.setAttribute("aria-hidden", "true");
+    var counts = el("div", "counts");
+    STAGES.forEach(function (s) {
+      var n = count(d, s[0]); if (!n) return;
+      var seg = el("i", s[0]); seg.style.flex = n + " 1 0"; strip.append(seg);
+      var c = el("span", s[0]); c.append(dot(), document.createTextNode(n + " " + s[1].toLowerCase())); counts.append(c);
+    });
+    if (nat(d.openRequests)) counts.append(el("span", "asked", many(nat(d.openRequests), "request") + " waiting for Claude"));
+    if (day(d.refreshedAt)) counts.append(el("span", null, "as of " + day(d.refreshedAt)));
+    if (day(d.syncedAt)) counts.append(el("span", null, "synced with upstream " + day(d.syncedAt)));
+    r.append(head, strip, counts);
+    var steps = (Array.isArray(d.steps) ? d.steps : []).filter(function (s) { return s && (!filter || s.stage === filter); });
+    if (steps.length) {
+      var det = el("details"), ul = el("ul", "steps");
+      det.open = filter ? true : !!opened[id];
+      steps.forEach(function (s) { ul.append(stepRow(s)); });
+      det.append(el("summary", null, many(steps.length, "step")), ul);
+      det.addEventListener("toggle", function () { if (!filter) opened[id] = det.open; });
+      r.append(det);
+    }
+    r.hidden = !!filter && !steps.length;
+  }
+  // Queues with the most steps waiting for the user first, then by project.
+  function arrange() {
+    var ids = Object.keys(data).sort(function (a, b) {
+      return yours(data[b]) - yours(data[a]) || str(data[a].project).localeCompare(str(data[b].project)) || str(data[a].name).localeCompare(str(data[b].name));
+    });
+    ids.forEach(function (id, i) { if (list.children[i] !== rows[id]) list.insertBefore(rows[id], list.children[i] || null); });
+    if (statusEl.className === "err" || !loaded) return;
+    statusEl.textContent = !ids.length ? "No queue is listed yet. Ask Claude to add your contrib queues."
+      : ids.every(function (id) { return rows[id].hidden; }) ? "No step is at this stage." : "";
+  }
+
+  var loaded = false;
+  function fail(msg) { statusEl.textContent = msg; statusEl.className = "err"; }
+  function start() {
+    if (!window.claude || !window.claude.use) { fail("The dashboard's data can't be reached from this view."); return; }
+    window.claude.use("db").then(function (db) {
+      if (!db) { fail("Sign in to claude.ai to see the queues."); return; }
+      var timer = setTimeout(function () { if (!loaded) statusEl.textContent = "The dashboard's data can't be reached yet."; }, 10000);
+      db.collection("queues").onSnapshot(function (snap) {
+        if (!snap.metadata.fromCache) { loaded = true; clearTimeout(timer); }
+        snap.docChanges().forEach(function (ch) {
+          var id = ch.doc.id;
+          if (ch.type === "removed") { if (rows[id]) rows[id].remove(); delete rows[id]; delete data[id]; return; }
+          data[id] = ch.doc.data() || {};
+          if (!rows[id]) { rows[id] = el("article"); list.append(rows[id]); }
+          fill(id);
+        });
+        fillFilters(); arrange();
+      }, function (e) {
+        clearTimeout(timer);
+        fail("The dashboard stopped updating: " + ((e && e.message) || "the store closed the connection") + ". Reload the page to try again.");
+      });
+    });
+  }
+  start();
+})();
+</script>

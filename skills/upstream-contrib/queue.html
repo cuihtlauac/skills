@@ -58,6 +58,8 @@ h1 { font-family: var(--font-display); font-weight: 600; font-size: 34px; line-h
 h2 { font-family: var(--font-display); font-weight: 600; font-size: 21px; margin: 0; text-wrap: balance; }
 .lede { color: var(--muted); max-width: 65ch; margin: 8px 0 0; }
 .lede:empty { display: none; }
+.uplinks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: 14px; }
+.uplinks:empty { display: none; }
 .summary { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; font-variant-numeric: tabular-nums; }
 .summary span { font-size: 14px; color: var(--muted); }
 .summary b { color: var(--ink); font-weight: 600; }
@@ -253,6 +255,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     <p class="eyebrow" id="eyebrow"></p>
     <h1 id="heading">Contrib queue</h1>
     <p class="lede" id="lede"></p>
+    <nav class="uplinks" id="uplinks" aria-label="Upstream project and dashboard"></nav>
     <p class="gate" id="upgrade" hidden></p>
     <div class="summary" id="summary" aria-live="polite"></div>
     <div class="meter" aria-hidden="true"><i id="meter"></i></div>
@@ -647,6 +650,18 @@ table.diff tr.ctx td.code::before { content: " "; }
     return pending[path];
   }
 
+  // The project's page upstream: meta/profile.url, else its GitHub repository when that is where it takes contributions.
+  function projectUrl() {
+    if (/^https:\/\//.test(str(profile.url))) return profile.url;
+    var onGithub = [forge.issues.url, forge.changes.url].some(function (u) { return str(u).indexOf("https://github.com/{repo}/") === 0; });
+    return onGithub && REPO_RE.test(cfg.repo) ? "https://github.com/" + cfg.repo : "";
+  }
+  function renderLinks() {
+    var nav = document.getElementById("uplinks"), u = projectUrl(); nav.textContent = "";
+    if (u) nav.append(link(u, (str(profile.project) || cfg.repo || "Project") + " upstream"));
+    if (/^https:\/\//.test(str(queueMeta.dashboard))) nav.append(link(queueMeta.dashboard, "All contrib queues"));
+  }
+
   // ---- header, groups, notes from meta/queue ----
   function renderMeta(m) {
     m = queueMeta = m || {};
@@ -654,6 +669,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     document.getElementById("eyebrow").textContent = str(m.eyebrow) || (cfg.repo ? cfg.repo + (cfg.fork ? " \u00b7 branches on " + cfg.fork : "") : "");
     document.getElementById("heading").textContent = str(m.title) || ((str(profile.project) ? profile.project + " contrib queue" : "Contrib queue") + (str(m.name) ? " · " + str(m.name) : ""));
     document.getElementById("lede").textContent = str(m.lede);
+    renderLinks();
     var up = document.getElementById("upgrade"), old = Object.keys(m).length > 0 && !(nat(m.schema) >= 2);
     up.hidden = !old;
     up.textContent = old ? "This queue was filled by an older page: ask Claude to upgrade it. Until then the manual-review boxes and the upstream state are blank." : "";
