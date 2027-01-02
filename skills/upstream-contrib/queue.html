@@ -83,8 +83,10 @@ h2 { font-family: var(--font-display); font-weight: 600; font-size: 21px; margin
 .empty { color: var(--muted); font-size: 14px; border: 1px dashed var(--line); border-radius: 6px; padding: 14px; margin: 0; }
 .row { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px;
   display: grid; grid-template-columns: 2.2em minmax(0, 1fr); gap: 4px 12px; }
+.row.here { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row.done { background: var(--ok-soft); border-color: transparent; }
 .num { font-family: var(--font-mono); font-size: 13px; color: var(--muted); padding-top: 2px; font-variant-numeric: tabular-nums; }
+.num a { color: inherit; }
 .body { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .title-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .issue { font-family: var(--font-mono); font-weight: 500; font-size: 14px; }
@@ -446,6 +448,49 @@ table.diff tr.ctx td.code::before { content: " "; }
   }
   function showError(msg) { statusEl.textContent = msg; statusEl.className = "err"; }
 
+  // Steps are named by id: link "s04" to its row, and a placeholder ("#PR_s04") to the row it waits for.
+  function stepLink(id, text) {
+    var a = el("a", null, text || id); a.href = "#" + id; a.title = str(data[id] && data[id].title);
+    a.addEventListener("click", function () { showStep(id); });
+    return a;
+  }
+  var here = null;
+  function showStep(id) {
+    if (here) here.classList.remove("here");
+    here = rows[id] ? rows[id].el : null;
+    if (here) { here.classList.add("here"); here.scrollIntoView({ block: "start" }); }
+  }
+  function showHash() { showStep(location.hash.slice(1)); }
+  window.addEventListener("hashchange", showHash);
+  // upstreamText: a draft, where a bare "s04" is the project's own word and only placeholders name steps.
+  function linkSteps(root, upstreamText) {
+    textNodes(root).forEach(function (t) {
+      var c = t.parentNode.closest("a, code, pre"), s = t.nodeValue;
+      if (c && c !== root && !(c.tagName === "CODE" && !c.closest("pre") && /^(#(ISSUE|PR)_)?s\d+$/.test(c.textContent))) return;
+      // A name that only contains an id ("s04.ml", "fix-s04") is not one; "s04-s06" and "s04/s05" are two.
+      var re = /(^|[^\w\/#.-])(#(?:ISSUE|PR)_s\d+(?!\w)|s\d+(?:[-\/]s\d+)*(?![\w\/-]|\.\w))/g, m, last = 0, frag = null;
+      function add(at, text, id) {
+        if (!data[id]) return;
+        frag = frag || document.createDocumentFragment();
+        frag.append(document.createTextNode(s.slice(last, at)), stepLink(id, text));
+        last = at + text.length;
+      }
+      while ((m = re.exec(s))) {
+        var at = m.index + m[1].length;
+        if (m[2][0] === "#") add(at, m[2], m[2].slice(m[2].indexOf("_") + 1));
+        else if (!upstreamText) m[2].split(/[-\/]/).forEach(function (id) { add(at, id, id); at += id.length + 1; });
+      }
+      if (frag) { frag.append(document.createTextNode(s.slice(last))); t.parentNode.replaceChild(frag, t); }
+    });
+  }
+  function textNodes(root) {
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    return nodes;
+  }
+  function linkAll(root, vars, upstreamText) { linkRefs(root, vars); linkSteps(root, upstreamText); }
+  function setLinked(node, text, vars) { node.textContent = text; linkAll(node, vars); }
+
   // Link #N and !N to the upstream tracker, by the forge's notation: an issue's prefix wins when both are "#".
   function linkRefs(root, vars) {
     vars = vars || queueVars();
@@ -455,11 +500,9 @@ table.diff tr.ctx td.code::before { content: " "; }
       if ((c.ref === "#" || c.ref === "!") && c.id === "number" && c.url) by[c.ref] = k === "issues" ? "issue" : "pr";
     });
     if (!by["#"] && !by["!"]) return;
-    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    var nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
-    nodes.forEach(function (t) {
-      if (!t.parentNode || t.parentNode.closest("a, code, pre")) return;
+    textNodes(root).forEach(function (t) {
+      var c = t.parentNode.closest("a, code, pre");
+      if (c && c !== root) return;
       var s = t.nodeValue, re = /(^|[^\w&\/#!])([#!])(\d+)\b/g, m, last = 0, frag = null;
       while ((m = re.exec(s))) {
         var field = by[m[2]], u = field && tpl(chan(field).url, withN(vars, Number(m[3])));
@@ -479,14 +522,14 @@ table.diff tr.ctx td.code::before { content: " "; }
       b = b.replace(/^\n+|\n+$/g, "");
       if (b) box.append(el("p", "plain", b));
     });
-    linkRefs(box, vars);
+    linkAll(box, vars, true);
   }
   function renderDraft(box, text, markup, vars) {
-    if (markup === "text") renderPlain(box, text, vars); else renderMarkdown(box, text, vars);
+    if (markup === "text") renderPlain(box, text, vars); else renderMarkdown(box, text, vars, true);
     annotateSentences(box, markup === "text");
   }
-  // Render Markdown as GitHub shows it: GFM with line breaks, sanitized, #N linked to the tracker.
-  function renderMarkdown(box, text, vars) {
+  // Render Markdown as GitHub shows it: GFM with line breaks, sanitized, #N linked to the tracker and step ids to their rows.
+  function renderMarkdown(box, text, vars, upstreamText) {
     box.textContent = "";
     if (!window.marked || !window.DOMPurify) {
       box.append(el("p", "md-fallback", "The Markdown renderer did not load, so this is the raw text."), el("pre", null, text));
@@ -500,11 +543,11 @@ table.diff tr.ctx td.code::before { content: " "; }
       box.append(el("p", "md-fallback", "This text could not be rendered, so this is the raw text."), el("pre", null, text));
       return;
     }
-    linkRefs(box, vars);
     box.querySelectorAll("a[href]").forEach(function (a) {
       if (!/^https:\/\//.test(a.getAttribute("href") || "")) { a.removeAttribute("href"); return; }
       a.target = "_blank"; a.rel = "noopener";
     });
+    linkAll(box, vars, upstreamText);
     box.querySelectorAll("input[type=checkbox]").forEach(function (c) { c.disabled = true; });
   }
 
@@ -656,9 +699,18 @@ table.diff tr.ctx td.code::before { content: " "; }
     var onGithub = [forge.issues.url, forge.changes.url].some(function (u) { return str(u).indexOf("https://github.com/{repo}/") === 0; });
     return onGithub && REPO_RE.test(cfg.repo) ? "https://github.com/" + cfg.repo : "";
   }
+  // "github.com: ocaml/dune" for a link to a repository's page; "" when the page is not the repository's.
+  function repoLabel(url, repo) {
+    try {
+      var u = new URL(url), r = /^https:\/\//.test(repo) ? new URL(repo).pathname : repo;
+      r = r.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+      var path = decodeURIComponent(u.pathname).replace(/\/+$/, "").replace(/\.git$/, "") + "/";
+      return r && path.toLowerCase().indexOf("/" + r.toLowerCase() + "/") >= 0 ? u.host + ": " + r : "";
+    } catch (e) { return ""; }
+  }
   function renderLinks() {
     var nav = document.getElementById("uplinks"), u = projectUrl(); nav.textContent = "";
-    if (u) nav.append(link(u, (str(profile.project) || cfg.repo || "Project") + " upstream"));
+    if (u) nav.append(link(u, repoLabel(u, cfg.repo) || (str(profile.project) || cfg.repo || "Project") + " upstream"));
     if (/^https:\/\//.test(str(queueMeta.dashboard))) nav.append(link(queueMeta.dashboard, "All contrib queues"));
   }
 
@@ -668,7 +720,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     applyCfg();
     document.getElementById("eyebrow").textContent = str(m.eyebrow) || (cfg.repo ? cfg.repo + (cfg.fork ? " \u00b7 branches on " + cfg.fork : "") : "");
     document.getElementById("heading").textContent = str(m.title) || ((str(profile.project) ? profile.project + " contrib queue" : "Contrib queue") + (str(m.name) ? " · " + str(m.name) : ""));
-    document.getElementById("lede").textContent = str(m.lede);
+    setLinked(document.getElementById("lede"), str(m.lede));
     renderLinks();
     var up = document.getElementById("upgrade"), old = Object.keys(m).length > 0 && !(nat(m.schema) >= 2);
     up.hidden = !old;
@@ -678,15 +730,15 @@ table.diff tr.ctx td.code::before { content: " "; }
       if (!x || !str(x.text)) return;
       var box = el("section", "ext"); var p = el("p");
       p.append(el("span", "k", str(x.label) || "External dependency"), document.createTextNode(x.text));
-      linkRefs(p); box.append(p); ext.append(box);
+      linkAll(p); box.append(p); ext.append(box);
     });
     var notes = Array.isArray(m.notes) ? m.notes.filter(function (n) { return typeof n === "string" && n; }) : [];
     var ul = document.getElementById("notes-list"); ul.textContent = "";
-    notes.forEach(function (n) { var li = el("li", null, n); linkRefs(li); ul.append(li); });
+    notes.forEach(function (n) { var li = el("li", null, n); linkAll(li); ul.append(li); });
     document.getElementById("notes").hidden = !notes.length;
     groupsMeta = (Array.isArray(m.groups) ? m.groups : []).filter(function (g) { return g && /^[A-Za-z0-9_-]+$/.test(str(g.id)); });
     Object.keys(rowsAsk).forEach(relabelAsk);
-    groupsMeta.forEach(function (g) { var s = ensureGroup(g.id); s.title.textContent = str(g.title) || g.id; s.note.textContent = str(g.note); });
+    groupsMeta.forEach(function (g) { var s = ensureGroup(g.id); s.title.textContent = str(g.title) || g.id; setLinked(s.note, str(g.note), stepVars({ group: g.id })); });
     orderGroups();
     Object.keys(rows).forEach(function (id) { fill(id, data[id]); });
     Object.keys(rowsAsk).forEach(renderReqs);
@@ -931,8 +983,10 @@ table.diff tr.ctx td.code::before { content: " "; }
         w.addEventListener("click", function () { write("requests/" + id, { status: "withdrawn", doneAt: Date.now() }); });
         head.append(w);
       }
-      li.append(head, el("p", "req-text", str(r.text)));
-      if (str(r.reply)) { var box = el("div", "md-view reply"); renderMarkdown(box, r.reply, key === "queue" ? undefined : stepVars(data[key])); li.append(box); }
+      var vars = key === "queue" ? undefined : stepVars(data[key]), asked = el("p", "req-text");
+      setLinked(asked, str(r.text), vars);
+      li.append(head, asked);
+      if (str(r.reply)) { var box = el("div", "md-view reply"); renderMarkdown(box, r.reply, vars); li.append(box); }
       ui.list.append(li);
     });
     ui.more.hidden = mine.length <= 3;
@@ -942,7 +996,7 @@ table.diff tr.ctx td.code::before { content: " "; }
   // ---- steps ----
   function build(id, d) {
     var kind = CHECKS[d.kind] ? d.kind : "pr";
-    var row = el("article", "row");
+    var row = el("article", "row"); row.id = id;
     var numEl = el("div", "num");
     var body = el("div", "body");
     var titleLine = el("div", "title-line");
@@ -998,7 +1052,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     }
     var links = el("div", "links");
 
-    // Draft: title, Markdown body with preview, notes
+    // Draft: title, body (rendered until the user asks to edit it), notes
     var draft = el("details", "fold draft"); draft.hidden = true; draft.id = "draft-" + id;
     var sum = el("summary");
     var inner = el("div", "draft-inner");
@@ -1013,21 +1067,28 @@ table.diff tr.ctx td.code::before { content: " "; }
     var dBody = document.createElement("textarea"); dBody.id = "draft-body-" + id; dBody.spellcheck = true;
     dBodyLabel.htmlFor = dBody.id;
     var dBodyHead = el("div", "draft-head");
-    var mdBtn = el("button", "btn mode", "Preview"); mdBtn.type = "button"; mdBtn.id = "draft-mode-" + id;
+    var mdBtn = el("button", "btn mode"); mdBtn.type = "button"; mdBtn.id = "draft-mode-" + id;
     mdBtn.setAttribute("aria-controls", "draft-md-" + id);
     dBodyHead.append(dBodyLabel, mdBtn);
-    var lined = lineNumbers(dBody);
-    var mdView = el("div", "md-view"); mdView.id = "draft-md-" + id; mdView.hidden = true;
+    var lined = lineNumbers(dBody); lined.el.hidden = true;
+    var mdView = el("div", "md-view"); mdView.id = "draft-md-" + id;
     sentenceTips(mdView);
-    var preview = false;
-    function renderPreview() { renderDraft(mdView, dBody.value, chan(kind === "pr" ? "pr" : "issue").markup, stepVars(data[id])); }
+    var preview = true;
+    function markup() { return chan(kind === "pr" ? "pr" : "issue").markup; }
+    // Rendered only while it shows: a closed draft is rendered when it opens.
+    function renderPreview() {
+      if (!preview || !draft.open) return;
+      if (dBody.value.trim()) renderDraft(mdView, dBody.value, markup(), stepVars(data[id]));
+      else { mdView.textContent = ""; mdView.append(el("p", "base-note", "No text yet.")); }
+    }
+    function labelMode() { mdBtn.textContent = preview ? (markup() === "text" ? "Edit text" : "Edit Markdown") : "Preview"; }
     function setPreview(on) {
       preview = on;
-      if (on) renderPreview();
+      renderPreview(); labelMode();
       mdView.hidden = !on; lined.el.hidden = on;
-      mdBtn.textContent = on ? (chan(kind === "pr" ? "pr" : "issue").markup === "text" ? "Edit text" : "Edit Markdown") : "Preview";
-      if (!on) dBody.focus();
+      if (!on) { fitRows(dBody); dBody.focus(); }
     }
+    draft.addEventListener("toggle", renderPreview);
     mdBtn.addEventListener("click", function () { setPreview(!preview); });
     var saveState = el("span", "save-state"); saveState.setAttribute("aria-live", "polite");
     var dirty = { draftTitle: false, draftBody: false };
@@ -1067,12 +1128,12 @@ table.diff tr.ctx td.code::before { content: " "; }
     inner.append(dRcpt, dTitleLabel, dTitle, dBodyHead, lined.el, mdView, copyRow, dNotesLabel, dNotes);
     draft.append(sum, inner);
     function copy(text, node, what) {
-      function fallback() { node.focus(); node.select(); copied.textContent = "Selected; press Ctrl+C or ⌘C to copy the " + what + "."; }
+      function fallback() { if (node === dBody && preview) setPreview(false); node.focus(); node.select(); copied.textContent = "Selected; press Ctrl+C or ⌘C to copy the " + what + "."; }
       try { navigator.clipboard.writeText(text).then(function () { copied.textContent = "Copied the " + what + "."; }, fallback); }
       catch (e) { fallback(); }
     }
     copyT.addEventListener("click", function () { copy(dTitle.value, dTitle, "title"); });
-    copyB.addEventListener("click", function () { if (preview) setPreview(false); copy(dBody.value, dBody, copyB.dataset.what || "text"); });
+    copyB.addEventListener("click", function () { copy(dBody.value, dBody, copyB.dataset.what || "text"); });
 
     // Commits and diff
     var changes = el("details", "fold changes"); changes.hidden = true; changes.id = "changes-" + id;
@@ -1089,20 +1150,20 @@ table.diff tr.ctx td.code::before { content: " "; }
                  kindEl: kindEl, sum: sum, dTitleLabel: dTitleLabel, dBodyLabel: dBodyLabel, copyB: copyB, dRcpt: dRcpt,
                  dTitle: dTitle, dBody: dBody, dNotes: dNotes, dNotesLabel: dNotesLabel, dirty: dirty,
                  changes: changes, csum: csum, cinner: cinner, changesHead: null, changesDone: false,
-                 refreshPreview: function () { lined.refresh(); if (preview) renderPreview(); } };
+                 labelMode: labelMode, refreshPreview: function () { lined.refresh(); renderPreview(); } };
     return rows[id];
   }
 
   function fill(id, d) {
     var r = rows[id]; if (!r || !d) return;
     // A step is named by its id, shown as is: never by its position (order only sorts).
-    r.num.textContent = id;
+    r.num.textContent = ""; r.num.append(stepLink(id));
     relabel(r, id);
     var vars = stepVars(d);
     r.issue.textContent = "";
     var issueN = refOf(d, "issue"), prN = refOf(d, "pr");
     if (issueN != null) r.issue.append(refNode("issue", issueN, vars));
-    r.title.textContent = str(d.title);
+    setLinked(r.title, str(d.title), vars);
     r.meta.textContent = "";
     if (validBranch(d.branch)) {
       var b = el("span"); b.append(document.createTextNode("Branch "));
@@ -1114,7 +1175,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       } else b.append(el("code", null, d.branch));
       r.meta.append(b);
     }
-    if (str(d.dependsOn)) { var dep = el("span", null, "Depends on " + d.dependsOn); linkRefs(dep, vars); r.meta.append(dep); }
+    if (str(d.dependsOn)) { var dep = el("span", null, "Depends on " + d.dependsOn); linkAll(dep, vars); r.meta.append(dep); }
     var c = r.kind === "pr" ? forge.changes : forge.issues;
     var rev = nat(d.revision);
     if (rev != null && c.revision) r.meta.append(el("span", null, c.revision.length === 1 ? c.revision + rev : cap(c.revision) + " " + rev));
@@ -1128,7 +1189,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       if (up.updatedAt) g.append(document.createTextNode(" · " + when(Date.parse(up.updatedAt) || up.updatedAt)));
       r.meta.append(g);
     }
-    r.why.textContent = str(d.why);
+    setLinked(r.why, str(d.why), vars);
     var checks = d.checks || {};
     Object.keys(r.checks).forEach(function (k) { var box = r.checks[k]; if (document.activeElement !== box) box.checked = !!checks[k]; });
     var n = r.field ? refOf(d, r.field) : null;
@@ -1163,6 +1224,7 @@ table.diff tr.ctx td.code::before { content: " "; }
     r.sum.textContent = (kind === "comment" ? body : cap(c.word)) + " draft";
     r.dBodyLabel.textContent = body;
     r.dTitleLabel.textContent = c.id === "message-id" ? "Subject" : "Title";
+    r.labelMode();
     r.copyB.textContent = "Copy " + body.toLowerCase(); r.copyB.dataset.what = body.toLowerCase();
   }
   function finishFill(id, d, r) {
@@ -1173,7 +1235,7 @@ table.diff tr.ctx td.code::before { content: " "; }
       if (document.activeElement !== r.dTitle && !r.dirty.draftTitle) r.dTitle.value = str(d.draftTitle);
       if (document.activeElement !== r.dBody && !r.dirty.draftBody) { r.dBody.value = str(d.draftBody); fitRows(r.dBody); r.refreshPreview(); }
       var notes = str(d.draftNotes);
-      r.dNotes.textContent = notes; r.dNotes.hidden = !notes; r.dNotesLabel.hidden = !notes;
+      setLinked(r.dNotes, notes, stepVars(d)); r.dNotes.hidden = !notes; r.dNotesLabel.hidden = !notes;
       // Mail: who it goes to, shown above the subject; Claude sets it, the page only shows it.
       var rc = d.recipients && typeof d.recipients === "object" ? d.recipients : {};
       r.dRcpt.textContent = "";
@@ -1292,7 +1354,7 @@ table.diff tr.ctx td.code::before { content: " "; }
         var dep = data[d.needsPrOf], di = refOf(dep, "issue");
         msg = "Waiting for the " + forge.changes.word + " of " + d.needsPrOf + (di != null ? " (" + refLabel("issue", di) + ")" : "");
       }
-      r.gate.textContent = msg;
+      setLinked(r.gate, msg, stepVars(d));
       r.gate.hidden = !msg;
     });
   }
@@ -1336,17 +1398,26 @@ table.diff tr.ctx td.code::before { content: " "; }
 
   function subscribe() {
     var loaded = false;
+    // A link to one step (…#s04) scrolls there once, when everything above it is in place.
+    var awaited = { queue: true, profile: true, steps: true };
+    function arrived(what) {
+      if (!awaited[what]) return;
+      delete awaited[what];
+      if (!Object.keys(awaited).length && location.hash) showHash();
+    }
     var timer = setTimeout(function () { if (!loaded) statusEl.textContent = "The queue's data can't be reached yet; what's shown may be out of date."; }, 10000);
     function stopped(e) {
       clearTimeout(timer);
       showError("The queue stopped updating: " + ((e && e.message) || "the store closed the connection") + ". Reload the page to try again.");
     }
-    db.doc("meta/queue").onSnapshot(function (snap) { renderMeta(snap.exists ? snap.data() : null); }, function () { renderMeta(null); });
-    db.doc("meta/profile").onSnapshot(function (snap) { renderProfile(snap.exists ? snap.data() : null); }, function () { renderProfile(null); });
+    db.doc("meta/queue").onSnapshot(function (snap) { renderMeta(snap.exists ? snap.data() : null); arrived("queue"); }, function () { renderMeta(null); arrived("queue"); });
+    db.doc("meta/profile").onSnapshot(function (snap) { renderProfile(snap.exists ? snap.data() : null); arrived("profile"); }, function () { renderProfile(null); arrived("profile"); });
     db.collection("steps").orderBy("order").onSnapshot(function (snap) {
       if (!snap.metadata.fromCache) { loaded = true; clearTimeout(timer); if (statusEl.className !== "err") statusEl.textContent = ""; }
+      var idsChanged = false;
       snap.docChanges().forEach(function (ch) {
         var id = ch.doc.id;
+        if (ch.type !== "modified") idsChanged = true;
         if (ch.type === "removed") {
           if (rows[id]) { rows[id].el.remove(); delete rows[id]; }
           delete data[id];
@@ -1362,8 +1433,11 @@ table.diff tr.ctx td.code::before { content: " "; }
         renderReqs(id);
       });
       if (snap.empty && !snap.metadata.fromCache) statusEl.textContent = "The queue is empty. Ask Claude to fill it in.";
+      // Only ids of existing steps are links, so a step that comes or goes changes the others' texts too.
+      if (idsChanged) renderProfile(profile);
       gates();
       summary();
+      if (loaded) arrived("steps");
     }, stopped);
     db.collection("requests").orderBy("createdAt").onSnapshot(function (snap) {
       var touched = {};

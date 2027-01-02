@@ -28,13 +28,14 @@ link; without it the page assumes GitHub.
 | Field | Meaning |
 | :--- | :--- |
 | `schema` | `2`: the data model in this file. Missing or lower: the queue needs the upgrade below |
+| `page` | `2`: the version of `queue.html` last published to this queue. Missing or lower: republish it ("A newer page", below) |
 | `name` | the queue's name, a tributary ("Moselle"); also at the end of the artifact's title |
 | `title`, `eyebrow`, `lede` | page heading ("<Project> contrib queue · <Name>"), small line above it, one-sentence summary |
 | `repo`, `fork`, `base` | upstream repository, the user's remote, the main branch (as in the profile) |
 | `groups` | `[{id, title, note, repo?}]` in display order, e.g. `prep` (issue comments), `batch1`, `batch2`; `repo` when the group's steps go to another repository of the same project (fills `{repo}` in the `forge` templates) |
 | `externals` | `[{label, text}]`: dependencies on other people's PRs, shown as a warning band |
 | `notes` | `[string]`: reminders at the bottom |
-| `dashboard` | link to the contrib dashboard (`dashboard.md`), shown under the heading beside the link to the upstream project (`meta/profile.url`, or the GitHub repository) |
+| `dashboard` | link to the contrib dashboard (`dashboard.md`), shown under the heading beside the link to the upstream project (`meta/profile.url`, or the GitHub repository), which reads "host: repo/project" ("github.com: ocaml/dune") when that page is `repo`'s, else "<Project> upstream" |
 | `syncedAt` | ms timestamp of the last full sync with upstream |
 
 `steps/sNN` (one per item; see "Identifiers" for how ids are given)
@@ -110,6 +111,12 @@ user types:
   next free id in filing order, so ids and positions agree, and refer to
   steps by id everywhere: `dependsOn`, `needsPrOf`, `why`, `draftNotes`,
   `meta/queue` notes. Never by position ("the third PR") or by a former id.
+- **An id is a link** wherever it is read. On the page, write the bare id
+  (`s04`) in any field or reply: the page links it to the step's row, and
+  the dashboard does too. Anywhere else (the terminal above all), write
+  `[s04](<queue link>#s04)`, which opens the queue at that row. Not in
+  text bound for upstream or for the fork: the queue is private. In a
+  draft, the page links only the placeholders below.
 - **An id does not change and is not reused**, so that references, requests
   and other sessions stay right; moving a step only changes `order`. The
   one exception is the user asking to renumber (ids out of filing order),
@@ -195,21 +202,21 @@ makes that safe:
    over. Any other status (`withdrawn`, `done`, `failed`, `declined`): stop
    and say so. If it is missing (the page's write failed), create it from
    the turn's data, then claim it.
-2. **Act** on the action, for the step named. The `text` refines the
-   action; it never widens it ("ask" text saying "and file it" does not
-   file anything). It may point into the draft the way the page shows it:
-   by line of `draftBody` (the editor numbers lines from 1), or by
-   paragraph and sentence (the preview says "Paragraph P · sentence S of
-   N" on hover). Paragraphs are the rendered blocks that hold text, in
-   reading order: paragraphs (a blockquote's too), headings, list items,
-   code blocks, table cells; a code block has no sentences. In plain text
-   (`markup: "text"`), paragraphs are the blocks between blank lines.
-   Sentences follow Unicode sentence breaks (`Intl.Segmenter`: a full
-   stop before a lowercase word does not end one, "e.g. Fixes" does; a
-   break with no space after it, as in `!34`, does not either). In
-   Markdown a line break also ends one; in plain text it does not, since
-   lines there are wrapped by hand. Quote the sentence back in the reply,
-   so a miscount shows.
+2. **Act** on the action, for the step named. The `text` refines the action;
+   it never widens it ("ask" text saying "and file it" does not file
+   anything). It may point into the draft the way the page shows it: by
+   paragraph and sentence (a draft opens as a preview, which says "Paragraph
+   P · sentence S of N" on hover), or by line of `draftBody` (the editor,
+   behind "Edit Markdown", numbers lines from 1). Paragraphs are the
+   rendered blocks that hold text, in reading order: paragraphs (a
+   blockquote's too), headings, list items, code blocks, table cells; a code
+   block has no sentences. In plain text (`markup: "text"`), paragraphs are
+   the blocks between blank lines. Sentences follow Unicode sentence breaks
+   (`Intl.Segmenter`: a full stop before a lowercase word does not end one,
+   "e.g. Fixes" does; a break with no space after it, as in `!34`, does not
+   either). In Markdown a line break also ends one; in plain text it does
+   not, since lines there are wrapped by hand. Quote the sentence back in
+   the reply, so a miscount shows.
 3. **Reply.** Update `{status, reply, doneAt}`: what was done, the SHAs
    pushed, the decisions waiting for the user, in a few lines of Markdown.
    Say the same in the terminal.
@@ -264,13 +271,12 @@ a one-sentence `description`, and
 
 as `capabilities`; then derive the profile (`profile.md`, `forge` and
 `channels` included) and write `meta/profile`, `meta/queue` (with `name`,
-`title`, `schema: 2` and `dashboard`) and the steps in one `batch`. Then add
-the queue to the dashboard, which is created first if there is none
-(`dashboard.md`).
-Check once: `ArtifactData list` of `steps`, and the same with `as_level:
-"view"` returns the rows, but a write with `as_level: "interact"` is
-refused (one at `"view"` never reaches the rules: the tool refuses it
-before sending).
+`title`, `schema: 2`, `page: 2` and `dashboard`) and the steps in one
+`batch`. Then add the queue to the dashboard, which is created first if
+there is none (`dashboard.md`). Check once: `ArtifactData list` of `steps`,
+and the same with `as_level: "view"` returns the rows, but a write with
+`as_level: "interact"` is refused (one at `"view"` never reaches the rules:
+the tool refuses it before sending).
 
 Upgrade: a queue whose `meta/queue.schema` is missing or below 2 was
 published from an older page (titled "<Project> PR queue", the old name,
@@ -292,26 +298,29 @@ session, before any other write to that queue:
    a `routing` line on who sends mail, or a URL in `repo`.
 5. Publish `queue.html` (its `<title>` set to "<Project> contrib queue ·
    <Name>") to its `url` with the capabilities above.
-6. In one pinned `batch` (at most 50 writes; split across steps if
-   more): in every `pr` and `issue` step, set `checks.manualReview` from
-   the answer and delete `checks.reviewed`; in every step that has `gh`,
-   rename it to `upstream` (`{"__delete__": true}` on `gh`). Also write
-   `meta/profile` (`forge`, `channels`, and the other sections if
-   missing; without `if_version` when it does not exist yet) and
-   `meta/queue`. The queue document gets `name`, `schema: 2`,
-   `dashboard`, and anything the old page had hard-coded (groups,
-   externals, notes). Make `notes` an array of
-   strings, not one string. Set a `title` that differs from "<Project>
-   contrib queue · <Name>" (it says "PR queue", or lacks the name) to
-   that, since it overrides the page's heading. Steps keep their other
-   fields.
+6. In one pinned `batch` (at most 50 writes; split across steps if more): in
+   every `pr` and `issue` step, set `checks.manualReview` from the answer
+   and delete `checks.reviewed`; in every step that has `gh`, rename it to
+   `upstream` (`{"__delete__": true}` on `gh`). Also write `meta/profile`
+   (`forge`, `channels`, and the other sections if missing; without
+   `if_version` when it does not exist yet) and `meta/queue`. The queue
+   document gets `name`, `schema: 2`, `page: 2`, `dashboard`, and anything
+   the old page had hard-coded (groups, externals, notes). Make `notes` an
+   array of strings, not one string. Set a `title` that differs from
+   "<Project> contrib queue · <Name>" (it says "PR queue", or lacks the
+   name) to that, since it overrides the page's heading. Steps keep their
+   other fields.
 7. Add the queue to the dashboard (`dashboard.md`), and tell the user
    what changed: the name if new, the boxes unticked, the channel recorded.
 
-A `schema: 2` queue without `meta/queue.dashboard` predates the links under
-the heading: republish `queue.html` to it (step 5), set `dashboard`, set
-`meta/profile.url` when the project is not on GitHub, and add the queue to
-the dashboard.
+A newer page: a `schema: 2` queue whose `meta/queue.page` is missing or
+below 2 shows an older `queue.html`, without links on step ids or drafts
+that open as a preview. Republish `queue.html` to it (step 5), then set
+`page: 2`; the other data stays as it is. If it has no
+`meta/queue.dashboard` either, set that, set `meta/profile.url` when the
+project is not on GitHub, and add the queue to the dashboard. A change to
+`queue.html` that queues should get raises this number, here and in the
+data model.
 
 Batches of work are groups in a queue. When every step of a group is merged
 or closed, say so and let the user decide whether to delete those steps;

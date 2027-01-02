@@ -1,10 +1,11 @@
 # The contrib dashboard
 
-One private artifact, "Contrib dashboard", over all the user's queues: a
-row per queue with how many of its steps are at each stage, its steps, and
-links to the queue and to the upstream project. Its buttons show one stage
-across every queue ("what is waiting for my review?"). Each queue links
-back to it.
+One private artifact, "Contrib dashboard", over all the user's queues: a row
+per queue with how many of its steps are at each stage, its steps, and links
+to the queue and to the upstream project (as "host: repo/project" when the
+link is the repository's page). A step's id links to its row in the queue.
+Its buttons show one stage across every queue ("what is waiting for my
+review?"). Each queue links back to it.
 
 A page cannot read another artifact's database, so the dashboard keeps a
 copy: one summary per queue, which the sessions write. It is only a view.
@@ -56,7 +57,10 @@ At the end of a session's work on a queue, and after every sync:
 
 "Refresh the dashboard" from the user means every queue: list the artifacts
 (`queue.md`, "A new queue"), do the above for each "… contrib queue ·
-<Name>", then delete the documents whose queue no longer exists.
+<Name>", then delete the documents whose queue no longer exists. If the
+dashboard's page has no `stepLink` in its source, it is older than
+`dashboard.html`: republish that file to its link, with the capabilities
+below.
 
 ## Finding it, or creating it
 
