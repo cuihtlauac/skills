@@ -71,12 +71,13 @@ Claude's memory directory. So:
    can push to (`forges.md`, "The user's remote").
 2. `git fetch origin` and `git fetch fork`, separately (a combined fetch
    failed in some setups).
-3. Find the project's queue: the URL the user gave, or the queue they
-   named ("the Moselle queue"), or else `Artifact` `action: "list"`,
-   titles starting "<Project> contrib queue". Several and none named: ask
-   which, listing their names. A queue whose `meta/queue.schema` is
-   missing or below 2: upgrade it first (`queue.md`, "A new queue, or
-   upgrading an old one"). No queue yet, or the user asks for a fresh one:
+3. Find the project's queue: the URL the user gave, or the queue they named
+   ("the Moselle queue"), or else `Artifact` `action: "list"`, titles
+   starting "<Project> contrib queue". Several and none named: ask which,
+   listing their names. A queue whose `meta/queue.schema` is missing or
+   below 2: upgrade it first (`queue.md`, "A new queue, or upgrading an old
+   one"); one whose `meta/queue.page` is missing or below 2: republish its
+   page (same section). No queue yet, or the user asks for a fresh one:
    create one (same section), and give the user its name with its link.
 4. Read `meta/profile`, `meta/queue`, `steps` and the open `requests` with
    `ArtifactData` (`out_dir` in the scratchpad; step documents can be
@@ -117,9 +118,11 @@ before any PR, or a discussion before a large change):
 
 ## The pipeline
 
-Each item is a step in the queue. Kinds: `issue` (a draft issue, bug or
-report), `pr` (a branch and its change: PR, MR, Gerrit change or patch
-series), `comment` (a comment on an issue, or a reply in a mail thread).
+Each item is a step in the queue, named by its id. Whenever you name one to
+the user, make the id a link to its row: `[s04](<queue link>#s04)`
+(`queue.md`, "Identifiers"). Kinds: `issue` (a draft issue, bug or report),
+`pr` (a branch and its change: PR, MR, Gerrit change or patch series),
+`comment` (a comment on an issue, or a reply in a mail thread).
 
 1. **Prove it.** Reproduce on the main branch, pinned to a SHA. Where the
    bug is about what one tool claims, compare with what actually happens at

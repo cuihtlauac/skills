@@ -108,6 +108,22 @@ summary { cursor: pointer; font-size: 14px; font-weight: 500; color: var(--accen
     if (!/^https:\/\//.test(str(url))) return null;
     var a = el("a", null, text); a.href = url; a.target = "_blank"; a.rel = "noopener"; return a;
   }
+  // "github.com: ocaml/dune" for a link to a repository's page; "" when the page is not the repository's.
+  function repoLabel(url, repo) {
+    try {
+      var u = new URL(url), r = /^https:\/\//.test(repo) ? new URL(repo).pathname : repo;
+      r = r.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+      var path = decodeURIComponent(u.pathname).replace(/\/+$/, "").replace(/\.git$/, "") + "/";
+      return r && path.toLowerCase().indexOf("/" + r.toLowerCase() + "/") >= 0 ? u.host + ": " + r : "";
+    } catch (e) { return ""; }
+  }
+  // A step's row on its queue's page; ids in the queue's own texts link there too.
+  function stepLink(d, id) { return link(str(d.url) && str(d.url).split("#")[0] + "#" + id, id) || id; }
+  function linked(d, text) {
+    var out = el("span"), known = (Array.isArray(d.steps) ? d.steps : []).map(function (s) { return s && s.id; });
+    text.split(/\b(s\d+)\b/).forEach(function (t, i) { out.append(i % 2 && known.indexOf(t) >= 0 ? stepLink(d, t) : t); });
+    return out;
+  }
   function day(ms) {
     var n = Number(ms);
     return n ? new Date(n).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
@@ -140,16 +156,18 @@ summary { cursor: pointer; font-size: 14px; font-weight: 500; color: var(--accen
     buttons[s[0]] = { el: b, num: num }; bar.append(b);
   });
 
-  function stepRow(s) {
+  function stepRow(d, s) {
     var stage = LABEL[s.stage] ? s.stage : "draft", li = el("li");
-    li.append(el("code", null, str(s.id)), el("b", null, str(s.title)));
+    var id = el("code"), title = el("b");
+    id.append(/^s\d+$/.test(str(s.id)) ? stepLink(d, s.id) : str(s.id)); title.append(linked(d, str(s.title)));
+    li.append(id, title);
     var st = el("span", "stage " + stage); st.append(dot(), document.createTextNode(LABEL[stage])); li.append(st);
     var bits = [KIND[s.kind] || "step"], ref = str(s.ref);
     if (ref) bits.push(link(s.refUrl, ref) || ref);
     if (str(s.state)) bits.push(s.state);
     if (nat(s.comments)) bits.push(many(nat(s.comments), "comment"));
     if (nat(s.reviews)) bits.push(many(nat(s.reviews), "review"));
-    if (str(s.dependsOn) && stage !== "done") bits.push("depends on " + s.dependsOn);
+    if (str(s.dependsOn) && stage !== "done") bits.push(linked(d, "depends on " + s.dependsOn));
     var p = el("p");
     bits.forEach(function (b, i) { if (i) p.append(" · "); p.append(b); });
     li.append(p);
@@ -161,7 +179,7 @@ summary { cursor: pointer; font-size: 14px; font-weight: 500; color: var(--accen
     var head = el("div", "head"), h = el("h2", null, str(d.project) || "Contrib queue");
     if (str(d.name)) h.append(" ", el("small", null, d.name));
     var links = el("div", "links");
-    [link(d.url, "Open the queue"), link(d.upstreamUrl, str(d.repo).indexOf("https://") === 0 || !str(d.repo) ? "Upstream project" : d.repo)]
+    [link(d.url, "Open the queue"), link(d.upstreamUrl, repoLabel(str(d.upstreamUrl), str(d.repo)) || (str(d.repo).indexOf("https://") === 0 || !str(d.repo) ? "Upstream project" : d.repo))]
       .forEach(function (a) { if (a) links.append(a); });
     head.append(h, links);
     var strip = el("div", "bar"); strip.setAttribute("aria-hidden", "true");
@@ -179,7 +197,7 @@ summary { cursor: pointer; font-size: 14px; font-weight: 500; color: var(--accen
     if (steps.length) {
       var det = el("details"), ul = el("ul", "steps");
       det.open = filter ? true : !!opened[id];
-      steps.forEach(function (s) { ul.append(stepRow(s)); });
+      steps.forEach(function (s) { ul.append(stepRow(d, s)); });
       det.append(el("summary", null, many(steps.length, "step")), ul);
       det.addEventListener("toggle", function () { if (!filter) opened[id] = det.open; });
       r.append(det);
